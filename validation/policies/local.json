@@ -1,0 +1,126 @@
+{
+  "checks": {
+    "architecture.rhi": {
+      "steps": [
+        [
+          "{python}",
+          "-B",
+          "tools/check_rhi_boundary.py",
+          "--root",
+          "."
+        ]
+      ]
+    },
+    "contract.gpu": {
+      "steps": [
+        [
+          "{python}",
+          "-B",
+          "tools/test_gpu_driven_core_contract.py"
+        ]
+      ]
+    },
+    "contract.rt": {
+      "steps": [
+        [
+          "{python}",
+          "-B",
+          "tools/check_rt_signal_contract.py"
+        ]
+      ]
+    },
+    "architecture.imgui": {
+      "steps": [
+        [
+          "{python}",
+          "-B",
+          "-c",
+          "from pathlib import Path; import sys; sys.exit(any('GPUDrivenRenderer' in Path('render/passes/GPUDrivenImguiPass.'+s).read_text() for s in ['h','cpp']))"
+        ]
+      ]
+    },
+    "architecture.runtime_boundary": {
+      "steps": [["{python}", "-B", "tools/check_runtime_boundary.py"]]
+    },
+    "architecture.pass_boundary": {
+      "steps": [
+        [
+          "{python}",
+          "-B",
+          "tools/check_pass_boundary.py",
+          "--root",
+          "."
+        ]
+      ]
+    },
+    "build.project": {
+      "project_build": true
+    },
+    "runtime.bound.metal": {
+      "bound_capture": true
+    },
+    "build.windows.debug": {
+      "platform": "win32",
+      "blocked": "validated Windows worker (MSVC/Ninja + DX12 Debug Layer) required"
+    },
+    "contract.rhi": {
+      "requires": [
+        "tests/rhi_public_contract_tests.cpp"
+      ],
+      "test_inventory": true,
+      "timeout": 1800,
+      "steps": [
+        [
+          "cmake",
+          "-S",
+          ".",
+          "-B",
+          "{out}/build",
+          "-G",
+          "Ninja",
+          "-DCMAKE_BUILD_TYPE=Debug",
+          "-DBUILD_TESTING=ON",
+          "-DUSE_SLANG=ON"
+        ],
+        [
+          "cmake",
+          "--build",
+          "{out}/build",
+          "--parallel",
+          "2",
+          "--target",
+          "rhi_public_contract_tests"
+        ],
+        [
+          "ctest",
+          "--test-dir",
+          "{out}/build",
+          "-R",
+          "^rhi_public_contract$",
+          "--no-tests=error",
+          "--output-on-failure",
+          "--output-junit",
+          "{out}/ctest.xml"
+        ]
+      ],
+      "outputs": [
+        "ctest.xml"
+      ]
+    },
+    "smoke.windows.vulkan": {
+      "blocked": "validated worker and asset profile required"
+    },
+    "image.no_ui": {
+      "blocked": "approved reference and capture profile required"
+    },
+    "image.overlay": {
+      "blocked": "approved reference and capture profile required"
+    },
+    "smoke.macos.metal": {
+      "blocked": "validated worker and asset profile required"
+    },
+    "image.macos.metal": {
+      "blocked": "approved reference and capture profile required"
+    }
+  }
+}

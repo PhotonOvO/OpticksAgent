@@ -1,7 +1,7 @@
 # MGIP Agent v2 架构定稿：Pi-Native 角色体系、QA 驱动收敛与 HTML 进度面板
 
-> **文档状态**：设计定稿，分阶段落地中。**Phase 1 已实现**（`tools/agent/roles/` 角色定义、`tools/agent/mgip_policy/` 实时拦截、`tools/agent/pi.py` 按角色会话与进程树 Watchdog/预算熔断）；Phase 2–5 待实现。  
-> **当前仓库现状**：`tools/agent/orchestrator.py` 仍为 v1 串行确定性工作流（快速路径、Gate、封存与 `verify_chain` 不变），尚未接入工具模式与 Macro-loop。本文描述的是经确认的目标架构与分阶段迁移路线，未标注已落地的部分不代表当前已具备的能力。
+> **文档状态**：设计定稿，Phase 1–5 代码已落地。Phase 1：`tools/agent/roles/`、`tools/agent/mgip_policy/`、`tools/agent/pi.py`；Phase 2：`tools/agent/dashboard.py`；Phase 3：`tools/agent/policy.py` + `test.agent.cases` 受控测试入口 + QA Red-on-Base 闭环；Phase 4：`run_tier0_check` + 分层门禁/分诊/`CONTEST_TEST` 仲裁；Phase 5：`tools/agent/macro.py` Macro-loop、GC/退避/续跑与 TUI 入口。  
+> **当前仓库现状**：v1 编排器 `tools/agent/orchestrator.py` 保留不动（既有测试与合同仍可用）；V2 由 `tools/agent/macro.py`、`policy.py`、`dashboard.py`、`pi.py`、`mgip_policy/` 组成。**验证边界**：V2 模块均通过确定性单测与 CLI smoke（stub 模型调用、临时 git 仓库），未在真实模型 + GPU/Windows 构建上跑过端到端 Goal 收敛。
 
 ---
 
@@ -212,22 +212,24 @@ QA 面对 `goals.json` 中尚未达标的条目，只生成以下三类标准任
 
 ```text
 .pi/                            # 本仓库 .gitignore 将 .pi/ 标为本地配置，不存跟踪源码
-├── skills/                    # 本地技能；复用 renderdoc-debug / superluminal-perf，按需新增 rhi-contract / vulkan-sync 等
-└── extensions/
-    └── mgip/                  # 交互式 TUI 扩展（升级 tools/agent/mgip.ts）：/mgip 操控、流式进度、现场审批、拉起面板
+├── skills/                    # 本地技能；复用 renderdoc-debug / superluminal-perf
+└── extensions/mgip/           # 交互式 TUI 扩展（默认由 tools/agent/mgip.ts 显式加载）
 
 tools/
-├── validation/                # 现有确定性验证与产物哈希封存（保持复用）
+├── validation/                # 现有确定性验证与产物哈希封存（V2 检查复用）
 └── agent/
-    ├── roles/                 # 已落地：qa.md / engineer.md / reviewer.md / investigator.md / architect.md
-    ├── mgip_policy/           # 已落地：index.ts 四域 tool_call 实时拦截 + policy-audit.jsonl（Phase 4 再加 run_tier0_check）
-    ├── orchestrator.py        # Macro-loop + Micro-loop 确定性编排、worktree/GC、Watchdog 与集成分支
-    ├── pi.py                  # 已落地：薄启动器（角色加载/--session/run_process/kill_tree/launch/预算）；后续扩展 --mode json 与 --skill
-    ├── policy.py              # 进程外四域 Git Diff 终审 + 域 2 只增不减校验
-    ├── core.py                # goals.json / plan.json / policy.json Schema 校验
-    ├── gates.py               # 门禁预检、新增测试健康自检与 Red-on-Base 证明
-    ├── dashboard.py           # 单文件只读 HTML 进度面板（实时 HTTP 服务 + 静态 --once 快照）
+    ├── roles/                 # 已落地：qa / engineer / reviewer / investigator / architect
+    ├── mgip_policy/index.ts   # 已落地：四域 tool_call 拦截 + run_tier0_check + policy-audit.jsonl
+    ├── pi.py                  # 已落地：角色、按角色会话、Watchdog、launch/预算
+    ├── policy.py              # 已落地：进程外四域 Git 终审 + 域 2 只增不减
+    ├── macro.py               # 已落地：QA 驱动 Macro-loop、ledger/sqlite、分诊、停机与续跑
+    ├── dashboard.py           # 已落地：单文件只读 HTML 面板（--port / --once）
+    ├── core.py                # 已扩展：Schema 校验（含 goals.json 与 number 类型）
+    ├── orchestrator.py/planner.py/gates.py  # v1 保留，不参与 V2 run
     └── run_windows.cmd        # Windows 无人值守启动入口
+validation/schemas/goals.json  # 已落地：Goal 清单 Schema
+validation/policies/windows.json # 已扩展：test.agent.cases 受控测试入口
+tests/agent_cases/             # 已落地：QA 只增不减的受控验收测试目录
 ```
 
 ---
@@ -236,8 +238,8 @@ tools/
 
 | 阶段 | 核心交付 | 保持不变 | 验收标准 |
 |---|---|---|---|
-| **Phase 1：Pi-Native 角色与会话底座** | 建立 `tools/agent/roles/` 角色定义与 `tools/agent/mgip_policy/` 实时四域拦截扩展；升级 `tools/agent/pi.py` 为薄启动器，统一为子 `pi` 开启独立 `--session <role>.session.jsonl`（同时保留无工具快速路径），加入进程树 Watchdog 与单会话熔断 | 现有 `plan.json`、Gate、封存哈希与 `verify_chain` | **已落地**：`tests/agent` 50 项通过（1 项既有 CMake 跳过），真实 Pi 离线集成测试确认两个角色会话落盘；扩展四域拦截、缺失合同 fail-closed、owner 会话惰性与整树超时回收均有单测 |
-| **Phase 2：HTML 进度面板先行落地** | 实现单文件 `tools/agent/dashboard.py`（`--port` 实时服务 + `--once` 静态快照），读取 `state.sqlite` + `*.session.jsonl` + `policy-audit.jsonl` + `result.json` 展示每个 Agent 进度、工具轨迹与磁盘/预算水位；在 `/mgip` 接入 `/mgip dashboard` | 面板纯只读，不影响执行与封存哈希 | 对真实运行目录可实时刷新并生成自包含 `dashboard.html`，可见每个 Agent 状态、tool 流、token/费用与 Gate 结果 |
-| **Phase 3：进程外四域终审 + 受控测试入口 + QA `TEST_ADD`** | 实现 `tools/agent/policy.py` 四域 Diff 终审与域 2 只增不减校验；建立白名单测试自动收录入口；打通 `QA TEST_ADD -> 健康自检 -> Red-on-Base -> Reviewer -> Engineer IMPLEMENT (Green)` | `validation/policies/*.json` 对所有 Agent 绝对只读 | 用 Phase 1 一条真实单项目标跑通 Red → Green 完整闭环并在面板可见全过程 |
-| **Phase 4：分层门禁、故障分诊与 `CONTEST_TEST`** | 在 `mgip-policy` 暴露受控 `run_tier0_check` 工具（子进程不暴露裸 `bash`）并接入 Tier 0 持久化增量构建槽；实现 Tier 0/1/2 分层验证、`Investigator` 故障分诊与 `CONTEST_TEST` 独立仲裁 | 确定性 Gate 仍为唯一裁决依据；Tier 0 缓存绝不参与正式封存 | 模拟编译失败、门禁脏工作区、假红测试三类场景均按预期路由且不死循环 |
-| **Phase 5：Macro-loop 长清单收敛器与长跑自愈** | 落地 `goals.json` Schema、Project Ledger、反振荡/无进展硬停机、大产物自动 GC 与磁盘下限检查、瞬态 API 指数退避、崩溃无人工续跑与集成分支推进；升级 `.pi/extensions/mgip/` 支持 TUI 驱动与弹窗审批 | Owner 主工作区零自动修改，需审阅后合并 | Phase 2 级多条目 Goal 清单在无人值守模式下推进至 `CONVERGED` / `PARTIAL_DEFERRED`，中途强杀可自动续跑且磁盘稳定 |
+| **Phase 1：Pi-Native 角色与会话底座** | 建立 `tools/agent/roles/` 角色定义与 `tools/agent/mgip_policy/` 实时四域拦截扩展；升级 `tools/agent/pi.py` 为薄启动器，统一为子 `pi` 开启独立 `--session <role>.session.jsonl`（同时保留无工具快速路径），加入进程树 Watchdog 与单会话熔断 | 现有 `plan.json`、Gate、封存哈希与 `verify_chain` | **已落地**：V2 相关单测通过（当前 `tests/agent` 69 项，1 项既有 CMake 跳过），真实 Pi 离线集成测试确认两个角色会话落盘；扩展四域拦截、缺失合同 fail-closed、owner 会话惰性与整树超时回收均有单测 |
+| **Phase 2：HTML 进度面板先行落地** | 实现单文件 `tools/agent/dashboard.py`（`--port` 实时服务 + `--once` 静态快照），读取 `state.sqlite` + `*.session.jsonl` + `policy-audit.jsonl` + `result.json` 展示每个 Agent 进度、工具轨迹与磁盘/预算水位；在 `/mgip` 接入 `/mgip dashboard` | 面板纯只读，不影响执行与封存哈希 | **已落地**：`tests/agent/test_dashboard.py` 覆盖 collect/静态快照/实时 handler；每次状态跃迁自动写 `<state>/dashboard.html` |
+| **Phase 3：进程外四域终审 + 受控测试入口 + QA `TEST_ADD`** | 实现 `tools/agent/policy.py` 四域 Diff 终审与域 2 只增不减校验；建立白名单测试自动收录入口；打通 `QA TEST_ADD -> 健康自检 -> Red-on-Base -> Reviewer -> Engineer IMPLEMENT (Green)` | `validation/policies/*.json` 对所有 Agent 绝对只读 | **已落地（确定性 stub 验证）**：`test_policy.py` 覆盖域 1/2/3、符号链接与只增不减；`test_macro.py` 跑通 TEST_ADD(Red) → IMPLEMENT(Green) → CONVERGED；真实模型/GPU 端到端未跑 |
+| **Phase 4：分层门禁、故障分诊与 `CONTEST_TEST`** | 在 `mgip-policy` 暴露受控 `run_tier0_check` 工具（子进程不暴露裸 `bash`）并接入 Tier 0 持久化增量构建槽；实现 Tier 0/1/2 分层验证、`Investigator` 故障分诊与 `CONTEST_TEST` 独立仲裁 | 确定性 Gate 仍为唯一裁决依据；Tier 0 缓存绝不参与正式封存 | **已落地**：`test_launcher.py::test_tier0_tool_runs_only_whitelisted_checks`；`test_macro.py` 覆盖脏工作区 `GATE_DEFECT` 停机、阻塞验收 `DEFERRED_EXTERNAL`、`CONTEST_TEST` 由 Investigator 仲裁退回测试 |
+| **Phase 5：Macro-loop 长清单收敛器与长跑自愈** | 落地 `goals.json` Schema、Project Ledger、反振荡/无进展硬停机、大产物自动 GC 与磁盘下限检查、瞬态 API 指数退避、崩溃无人工续跑与集成分支推进；升级 `.pi/extensions/mgip/` 支持 TUI 驱动与弹窗审批 | Owner 主工作区零自动修改，需审阅后合并 | **已落地**：`validation/schemas/goals.json` + `macro.py`（ledger/sqlite、`refs/agent/<milestone>`、预算/磁盘/无进展/振荡停机、退避、续跑、GC）；`mgip.ts` 增加 `/mgip dashboard` 与 `/mgip goals`；CLI plan/run/verify/status smoke 通过；真实 Phase 2 清单未端到端运行 |

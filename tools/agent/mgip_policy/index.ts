@@ -17,6 +17,7 @@
  * session is never constrained by it.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import * as childProcess from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
@@ -27,6 +28,7 @@ export interface PolicyContract {
   test_globs?: string[];
   write_mode?: "none" | "exact" | "tests-add-only";
   audit?: string;
+  tier0?: string;
 }
 
 export interface PolicyDecision {
@@ -175,6 +177,49 @@ function relevant(event: any): boolean {
   return MUTATING.has(tool) || SHELL.has(tool);
 }
 
+/**
+ * Tier 0 is the controller-owned fast loop inside a sub-agent session. The
+ * model may name a check but never supplies argv: the controller writes the
+ * whitelisted commands into the tier0 file before launch. Shell tools stay
+ * disabled, so this is the only way a sub-agent can compile or run a local
+ * test, and it still cannot edit anything outside its contract.
+ */
+export interface Tier0StepResult {
+  exit_code: number | null;
+  text: string;
+}
+
+export function runTier0Step(contract: PolicyContract, name: string,
+                              spawn: typeof childProcess.spawnSync = childProcess.spawnSync): Tier0StepResult {
+  const file = contract.tier0;
+  if (!file) return { exit_code: null, text: "mgip-policy: no tier0 check file in contract" };
+  let checks: Record<string, string[][]>;
+  try {
+    checks = JSON.parse(fs.readFileSync(file, "utf8")).checks ?? {};
+  } catch {
+    return { exit_code: null, text: "mgip-policy: unreadable tier0 check file" };
+  }
+  const steps = Object.prototype.hasOwnProperty.call(checks, name) ? checks[name] : null;
+  if (!Array.isArray(steps) || steps.length === 0 ||
+      steps.some((step) => !Array.isArray(step) || step.length === 0 ||
+        step.some((arg) => typeof arg !== "string"))) {
+    return { exit_code: null, text: `mgip-policy: unknown tier0 check ${name}` };
+  }
+  let output = "";
+  let code: number | null = 0;
+  for (const step of steps) {
+    const result = spawn(step[0], step.slice(1), {
+      cwd: contract.cwd, encoding: "utf8", timeout: 1800000, maxBuffer: 8 * 1024 * 1024,
+      shell: false,
+    });
+    output += (result.stdout ?? "") + (result.stderr ?? "");
+    if (output.length > 12000) output = output.slice(-12000);
+    code = result.status;
+    if (code !== 0) break;
+  }
+  return { exit_code: code, text: output };
+}
+
 export default function mgipPolicy(pi: ExtensionAPI) {
   pi.on("tool_call", async (event: any) => {
     // The file may also be discovered from a project-local .pi/extensions copy,
@@ -197,4 +242,33 @@ export default function mgipPolicy(pi: ExtensionAPI) {
     if (!decision.allow) return { block: true, reason: decision.reason };
     return undefined;
   });
+
+  // Controlled Tier 0 check. Registered as a plain JSON-schema tool so the
+  // extension has no dependency beyond Pi itself.
+  pi.registerTool({
+    name: "run_tier0_check",
+    label: "Run Tier 0 check",
+    description: "Run one whitelisted Tier 0 build or test check in this worktree. "
+      + "The check names come from the controller; arbitrary commands are refused.",
+    promptSnippet: "run_tier0_check(name): run a whitelisted fast build/test check",
+    parameters: {
+      type: "object",
+      properties: { name: { type: "string", description: "check name from the Tier 0 list" } },
+      required: ["name"],
+      additionalProperties: false,
+    },
+    async execute(_toolCallId: string, params: any) {
+      const contract = loadContract();
+      if (!contract) {
+        return { content: [{ type: "text", text: "mgip-policy: MGIP_POLICY contract missing" }],
+                 details: { exit_code: null } };
+      }
+      const name = typeof params?.name === "string" ? params.name : "";
+      const result = runTier0Step(contract, name);
+      appendAudit(contract, { toolName: "run_tier0_check", input: { name } },
+                  { allow: result.exit_code === 0, reason: `tier0 ${name} exit=${result.exit_code}` });
+      return { content: [{ type: "text", text: `exit=${result.exit_code}\n${result.text}` }],
+               details: { exit_code: result.exit_code, name } };
+    },
+  } as any);
 }

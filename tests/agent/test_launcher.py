@@ -22,7 +22,7 @@ const cases = JSON.parse(fs.readFileSync(process.env.MGIP_CASES, "utf8"));
 const direct = cases.map((c) => mod.decidePolicy(c.event, c.contract));
 
 const handlers = [];
-mod.default({ on: (name, fn) => handlers.push([name, fn]) });
+mod.default({ on: (name, fn) => handlers.push([name, fn]), registerTool: () => {} });
 const entry = handlers.find(([name]) => name === "tool_call");
 if (!entry) throw new Error("tool_call handler missing");
 const handled = [];
@@ -138,7 +138,7 @@ class PolicyExtensionTest(unittest.TestCase):
             'import * as fs from "node:fs";\n'
             'import { pathToFileURL } from "node:url";\n'
             'const mod = await import(pathToFileURL(process.env.MGIP_EXT).href);\n'
-            'const handlers = []; mod.default({ on: (n, f) => handlers.push([n, f]) });\n'
+            'const handlers = []; mod.default({ on: (n, f) => handlers.push([n, f]), registerTool: () => {} });\n'
             'const h = handlers[0][1]; const out = [];\n'
             'for (const c of JSON.parse(fs.readFileSync(process.env.MGIP_CASES, "utf8"))) {\n'
             '  process.env.MGIP_POLICY = c.contractFile; out.push((await h(c.event, {})) ?? null);\n'
@@ -166,7 +166,7 @@ class PolicyExtensionTest(unittest.TestCase):
             'import * as fs from "node:fs";\n'
             'import { pathToFileURL } from "node:url";\n'
             'const mod = await import(pathToFileURL(process.env.MGIP_EXT).href);\n'
-            'const handlers = []; mod.default({ on: (n, f) => handlers.push([n, f]) });\n'
+            'const handlers = []; mod.default({ on: (n, f) => handlers.push([n, f]), registerTool: () => {} });\n'
             'const h = handlers[0][1]; const out = [];\n'
             'for (const c of JSON.parse(fs.readFileSync(process.env.MGIP_CASES, "utf8"))) {\n'
             '  out.push((await h(c.event, {})) ?? null);\n'
@@ -189,6 +189,40 @@ class PolicyExtensionTest(unittest.TestCase):
                                    event=dict(toolName="write", input=dict(path="link/file.txt", content="x")),
                                    handler=False)])
         self.assertFalse(result["direct"][0]["allow"])
+    def test_tier0_tool_runs_only_whitelisted_checks(self):
+        tier0 = self.base / "tier0.json"
+        tier0.write_text(json.dumps({"checks": {
+            "echo": [["node", "-e", "console.log('tier0-ok')"]],
+        }}))
+        contract = self.contract("engineer", "exact", allowed=[], audit=True)
+        contract["tier0"] = str(tier0)
+        contract_file = self.base / "tier0-contract.json"
+        contract_file.write_text(json.dumps(contract))
+        driver = self.base / "tier0.mjs"
+        driver.write_text(
+            'import * as fs from "node:fs";\n'
+            'import { pathToFileURL } from "node:url";\n'
+            'const mod = await import(pathToFileURL(process.env.MGIP_EXT).href);\n'
+            'const tools = [];\n'
+            'mod.default({ on: () => {}, registerTool: (t) => tools.push(t) });\n'
+            'const tool = tools.find((t) => t.name === "run_tier0_check");\n'
+            'const ok = await tool.execute("1", { name: "echo" });\n'
+            'const bad = await tool.execute("2", { name: "arbitrary" });\n'
+            'fs.writeFileSync(process.env.MGIP_OUT, JSON.stringify({\n'
+            '  names: tools.map((t) => t.name), ok, bad}));\n')
+        out_file = self.base / "tier0-out.json"
+        env = dict(os.environ, MGIP_EXT=str(EXTENSION), MGIP_OUT=str(out_file),
+                   MGIP_POLICY=str(contract_file), MGIP_SUBAGENT="1")
+        import subprocess
+        subprocess.run(["node", str(driver)], env=env, check=True, timeout=60)
+        result = json.loads(out_file.read_text())
+        self.assertIn("run_tier0_check", result["names"])
+        self.assertEqual(result["ok"]["details"]["exit_code"], 0)
+        self.assertIn("tier0-ok", result["ok"]["content"][0]["text"])
+        self.assertIsNone(result["bad"]["details"]["exit_code"])
+        self.assertIn("unknown tier0 check", result["bad"]["content"][0]["text"])
+        audit = [json.loads(x) for x in self.audit.read_text().splitlines()]
+        self.assertEqual(audit[-1]["tool"], "run_tier0_check")
 
 
 class LauncherTest(unittest.TestCase):

@@ -5,7 +5,8 @@ database for writing, and does not require the agent runtime to emit anything
 beyond what already exists:
 
   <state>/state.sqlite + ledger.json      macro-loop goal state
-  <state>/**/*.session.jsonl              Pi native per-role sessions
+  <state>/*-attempt-*/*-call-*/runtime.json  per-call routing and status
+  <state>/**/*.session.jsonl              native or normalized role sessions
   <state>/**/policy-audit.jsonl           mgip_policy write decisions
   <state>/**/<check>/result.json          deterministic gate results
 
@@ -156,7 +157,32 @@ def _policy_audit(state):
 
 def _sessions(state):
     agents = []
+    routed = set()
+    # A call can fail before its CLI produces a session. Keep the routing
+    # record as the primary source for the role, final status and billing.
+    for path in sorted(state.glob("*-attempt-*/*-call-*/runtime.json")):
+        info = _load_json(path)
+        if not isinstance(info, dict) or not isinstance(info.get("role"), str):
+            continue
+        routed.add(path.parent)
+        session = next(path.parent.glob("*.session.jsonl"), None)
+        summary = _session_summary(session) if session else dict(
+            path=None, calls=[], text="", age_seconds=None, updated_at=None)
+        status = info.get("status") or "UNKNOWN"
+        cost_known = info.get("cost_known") is True and info.get("cost_usd") is not None
+        summary.update(instance=path.parent.relative_to(state).as_posix(),
+                       role=info["role"], runtime=info.get("runtime"), model=info.get("model"),
+                       status=status, active=status == "RUNNING", error_code=info.get("error_code"),
+                       fallback_from=info.get("fallback_from"), cost_known=cost_known,
+                       cost_usd=info["cost_usd"] if cost_known else None)
+        for field in ("turns", "tokens"):
+            if not summary.get(field) or status != "RUNNING":
+                summary[field] = info.get(field, summary.get(field, 0))
+        agents.append(summary)
+    # Older attempts may have several independent Pi sessions in one folder.
     for path in sorted(state.rglob("*.session.jsonl")):
+        if path.parent in routed:
+            continue
         try:
             summary = _session_summary(path)
             summary["instance"] = path.parent.relative_to(state).as_posix()
@@ -201,6 +227,8 @@ def collect(state):
             goals.append(dict(id=row["id"], title="", spec="", status=row["status"],
                               reason=row["reason"] or "", evidence={}))
     budget = goals_doc.get("budget") or {}
+    agents = _sessions(state)
+    unknown_cost_calls = sum(a.get("cost_known") is False and not a["active"] for a in agents)
     return dict(
         state=str(state),
         milestone=ledger.get("milestone") or goals_doc.get("milestone") or state.name,
@@ -209,11 +237,12 @@ def collect(state):
         base=ledger.get("base") or contract.get("base"),
         elapsed_seconds=ledger.get("elapsed_seconds"),
         accumulated_cost_usd=ledger.get("accumulated_cost_usd"),
+        unknown_cost_calls=max(ledger.get("unknown_cost_calls") or 0, unknown_cost_calls),
         budget=budget,
         goals=goals,
         tasks=sql["tasks"],
         events=sql["events"],
-        agents=_sessions(state),
+        agents=agents,
         gates=_gates(state),
         policy=_policy_audit(state),
         disk=_disk(state),
@@ -235,13 +264,13 @@ table{border-collapse:collapse;width:100%;font-size:13px;margin:0 24px 12px;widt
 th,td{border-bottom:1px solid #21262d;padding:6px 8px;text-align:left;vertical-align:top}
 th{color:#8b949e;font-weight:600}
 .st{font-weight:700;padding:1px 6px;border-radius:4px;font-size:11px}
-.SATISFIED,.PASS,.CHECKPOINTED,.DONE{background:#1f6f3f;color:#d4f7df}
+.SATISFIED,.PASS,.CHECKPOINTED,.DONE,.SUCCEEDED{background:#1f6f3f;color:#d4f7df}
 .RUNNING,.IN_PROGRESS,.IMPLEMENTING,.VALIDATING,.REVIEWING{background:#1c4f82;color:#d4e7ff}
 .PENDING,.READY,.IDLE,.WAITING{background:#3b3f46;color:#c9d1d9}
-.DEFERRED_EXTERNAL,.WAITING_OWNER_GATE,.PAUSED,.PAUSED_LOW_DISK{background:#6b5311;color:#ffe9a8}
+.DEFERRED_EXTERNAL,.WAITING_OWNER_GATE,.PAUSED,.PAUSED_LOW_DISK,.INTERRUPTED{background:#6b5311;color:#ffe9a8}
 .FAILED,.EXHAUSTED,.HALTED,.FAIL,.BLOCKED{background:#7d1f26;color:#ffd7da}
 .agents{display:grid;grid-template-columns:repeat(auto-fill,minmax(380px,1fr));gap:12px;padding:0 24px}
-.card{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:12px}
+.card{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:12px;overflow-wrap:anywhere}
 .card h3{margin:0 0 6px;font-size:14px}
 .muted{color:#8b949e;font-size:12px}
 ul{margin:6px 0 0 18px;padding:0;font-size:12px}
@@ -273,14 +302,24 @@ def _agent_cards(agents):
         return "<div class='agents'><div class='card muted'>no agent sessions yet</div></div>"
     cards = []
     for a in sorted(agents, key=lambda x: (x["instance"], x["role"])):
-        state_badge = "RUNNING" if a["active"] else "IDLE"
+        state_badge = _e(a.get("status") or ("RUNNING" if a["active"] else "IDLE"))
+        details = []
+        if a.get("runtime"):
+            details.append(f"<code>{_e(a['runtime'])}</code> · {_e(a.get('model'))}")
+        if a.get("fallback_from"):
+            details.append(f"Fallback from {_e(a['fallback_from'])}")
+        if a.get("error_code"):
+            details.append(f"Error <code>{_e(a['error_code'])}</code>")
+        route = "".join(f"<div>{line}</div>" for line in details)
+        cost = "$" + _e(a["cost_usd"]) if a["cost_usd"] is not None else "unknown"
+        age = f" · updated {_e(a['age_seconds'])}s ago" if a["age_seconds"] is not None else ""
         calls = "".join(f"<li><code>{_e(c['name'])}</code> {_e(c['brief'])}</li>"
                         for c in a["calls"]) or "<li class='muted'>no tool calls</li>"
         cards.append(
             f"<div class='card'><h3>{_e(a['role'])} "
             f"<span class='st {state_badge}'>{state_badge}</span></h3>"
-            f"<div class='muted'>{_e(a['instance'])} · updated {_e(a['age_seconds'])}s ago</div>"
-            f"<div class='muted'>turns={a['turns']} tokens={a['tokens']} cost=${a['cost_usd']}</div>"
+            f"{route}<div class='muted'>{_e(a['instance'])}{age}</div>"
+            f"<div class='muted'>turns={_e(a['turns'])} tokens={_e(a['tokens'])} cost={cost}</div>"
             f"<div class='muted'>{_e(a['text'][:240])}</div>"
             f"<ul>{calls}</ul></div>")
     return "<div class='agents'>" + "".join(cards) + "</div>"
@@ -334,6 +373,12 @@ def render_html(data, live=False, interval=REFRESH_DEFAULT):
     disk_text = (f"free {disk.get('free_gb')} GB · state {disk.get('state_mb')} MB"
                  if disk.get("free_gb") is not None else "disk n/a")
     budget = data.get("budget") or {}
+    known_cost = data.get("accumulated_cost_usd")
+    unpriced = data.get("unknown_cost_calls", 0)
+    cost_text = f"${known_cost}" if known_cost is not None else "unknown"
+    if unpriced:
+        subtotal = f"${known_cost} reported" if known_cost else "unknown"
+        cost_text = f"{subtotal} · {unpriced} unpriced call{'s' if unpriced != 1 else ''}"
     budget_text = (f"budget: tasks ≤ {budget.get('max_tasks', '?')}, "
                    f"cost ≤ ${budget.get('max_cost_usd', '?')}, "
                    f"time ≤ {budget.get('max_seconds', '?')}s"
@@ -348,7 +393,7 @@ def render_html(data, live=False, interval=REFRESH_DEFAULT):
 <span>head <code>{_e((data.get('integration_head') or '')[:12])}</code></span>
 <span>base <code>{_e((data.get('base') or '')[:12])}</code></span>
 <span>{_e(disk_text)}</span>
-<span>cost <code>{_e(data.get('accumulated_cost_usd'))}</code></span>
+<span>cost <code>{_e(cost_text)}</code></span>
 <span>{_e(budget_text)}</span>
 {badge}
 </div>
@@ -356,7 +401,7 @@ def render_html(data, live=False, interval=REFRESH_DEFAULT):
 </header>
 <main>
 <h2>Goals</h2>{_goal_rows(data.get('goals', []))}
-<h2>Agents (Pi sessions)</h2>{_agent_cards(data.get('agents', []))}
+<h2>Agents</h2>{_agent_cards(data.get('agents', []))}
 <h2>Gate results</h2>{_gate_rows(data.get('gates', []))}
 <h2>Events</h2>{_event_rows(data.get('events', []))}
 <h2>Policy decisions ({_e(data.get('policy', {}).get('blocked', 0))} blocked / {_e(data.get('policy', {}).get('total', 0))} total)</h2>

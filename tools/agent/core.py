@@ -17,13 +17,19 @@ def validate(value, schema, loc="$"):
         return
     if type(value) is not TYPES[kind]:
         raise ValueError(f"{loc}: expected {kind}")
+    if "enum" in schema and value not in schema["enum"]:
+        raise ValueError(f"{loc}: expected one of {schema['enum']}")
     if isinstance(value, dict):
-        for k in schema.get("required", []):
+        required = list(schema.get("required", []))
+        for field, dependencies in schema.get("dependentRequired", {}).items():
+            if field in value:
+                required.extend(dependencies)
+        for k in required:
             if k not in value:
                 raise ValueError(f"{loc}: missing {k}")
         for k, v in value.items():
             if "propertyNames" in schema:
-                validate(k, schema["propertyNames"], loc)
+                validate(k, schema["propertyNames"], loc + "." + k)
             sub = schema.get("properties", {}).get(k, schema["additionalProperties"])
             if not sub:
                 raise ValueError(f"{loc}: unexpected {k}")
@@ -31,7 +37,7 @@ def validate(value, schema, loc="$"):
     elif isinstance(value, list):
         if len(value) < schema["minItems"]:
             raise ValueError(f"{loc}: empty")
-        if schema.get("uniqueItems") and len(set(map(json.dumps, value))) != len(value):
+        if schema.get("uniqueItems") and len({json.dumps(v, sort_keys=True) for v in value}) != len(value):
             raise ValueError(f"{loc}: duplicate")
         for i, item in enumerate(value):
             validate(item, schema["items"], f"{loc}[{i}]")
@@ -106,8 +112,24 @@ def ordered(plan, checks):
     return list(done.values())
 
 
+def validate_goal_config(doc):
+    """Validate the goal schema and routes without requiring a project policy."""
+    validate(doc, json.loads((SCHEMAS / "goals.json").read_text(encoding="utf8")))
+    # Enforce the two default-or-explicit-role alternatives in goals.json.
+    roles = doc.get("roles", {})
+    for default, names in (("model", ("qa", "engineer")),
+                           ("review_model", ("reviewer", "investigator"))):
+        for name in names:
+            if default not in doc and name not in roles:
+                raise ValueError(f"$: missing {default} or roles.{name}")
+    for name, config in roles.items():
+        primary = {"runtime": config["runtime"], "model": config["model"]}
+        if primary in config.get("fallback", []):
+            raise ValueError(f"$.roles.{name}.fallback: duplicate primary runtime and model")
+
+
 def goals(doc, checks):
-    """Validate a v2 goals document and return goals in dependency/priority order.
+    """Validate a goals document and return goals in dependency/priority order.
 
     The owner freezes the goal list; the macro controller may not widen it. Every
     path is checked with the same rules a task contract uses, allowed paths may
@@ -115,7 +137,7 @@ def goals(doc, checks):
     every named check must exist in the policy (an acceptance check may be
     blocked at runtime, which defers the goal instead of failing the contract).
     """
-    validate(doc, json.loads((SCHEMAS / "goals.json").read_text()))
+    validate_goal_config(doc)
     if doc["authorized"] and doc["base"] == "HEAD":
         raise ValueError("authorization needs a pinned commit")
     by_id = {}

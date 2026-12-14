@@ -1,17 +1,60 @@
-# Opticks Agent v2（MGIP Pi-Native Agent 系统）
+# Opticks Agent v2（Pi、Codex CLI、Claude Code）
 
-MGIP 的 V2 Agent 系统：把 Pi 当作真正的 Agent 运行时（会话、工具循环、Skill、Extension 拦截），外层由确定性的 Macro-loop 控制器驱动一个**冻结的 Goal 清单**收敛。
+MGIP 的 Macro 控制器执行一份冻结的 Goal 清单。默认使用 Pi，也可以[按角色配置不同的 CLI、模型和备用项](#按角色选择-cli-与模型)。
 
-> 本仓库是 V2 源码的版本控制镜像（`.pi/` 在 MGIP 里被 gitignore，所以角色、策略扩展、控制层都放在 `tools/agent/` 下跟踪）。完整运行还需要 MGIP 主仓库的 `tools/validation/`、应用源码与构建环境；本 README 的命令均以 MGIP 仓库根目录为 cwd。
+> 本仓库是 V2 源码镜像。角色路由预览可直接在这里执行。完整运行需要 MGIP 主仓库的 `tools/validation/`、项目策略、应用源码与构建环境。项目相关命令以 MGIP 根目录为工作目录。
 
 ---
 
 ## 1. 前置条件
 
 - Python 3.10+、Git
-- Pi CLI（`pi --version` 可运行），Node 20+（Pi 扩展运行环境，也用于策略扩展测试）
-- Pi 已配置模型与凭据（`pi auth` / Pi 自己的 models 配置）
-- 本机具备 Pi 的 `pi` 可执行文件；多版本时用环境变量 `MGIP_PI` 指定入口
+- 安装并登录所选角色和备用项需要的 CLI。Pi 工具模式还需要其运行环境和策略扩展。
+
+### 按角色选择 CLI 与模型
+
+在 OpticksAgent 根目录预览[完整示例清单](roadmap/agent/goals-mixed.example.json)的主选、备用顺序与本机可执行文件。此命令只读配置并解析路径，不调用模型，也不检查账号额度或项目门禁。
+
+```powershell
+python -B -m tools.agent.runtime --goals roadmap/agent/goals-mixed.example.json
+```
+
+| `runtime` | PATH 中的命令 | 可选的入口环境变量 | 工作方式 |
+| --- | --- | --- | --- |
+| `pi` | `pi` | `MGIP_PI` | 原生工具会话或结构化请求 |
+| `codex` | `codex` | `MGIP_CODEX` | `exec --json`，只读沙箱，控制器提供文件上下文 |
+| `claude-code` | `claude` | `MGIP_CLAUDE` | `-p --output-format json`，禁用内置工具，控制器提供文件上下文 |
+
+环境变量填写可执行文件路径。模型名使用对应 CLI 认识的标识，不在清单里写命令行、密钥或任意启动参数。示例里的模型和 `runtime.resize` 是配置示意。正式运行前按项目策略选择专项检查、配置可用的模型、固定基线 SHA 并授权。改变清单、角色或启动器后需要重新 plan 到新状态目录。
+
+已有清单可只覆盖一个角色。在顶层保留 `model` 和 `review_model`，加入下面的 `roles` 字段即可。
+
+```json
+{
+  "roles": {
+    "engineer": {
+      "runtime": "codex",
+      "model": "gpt-5.4",
+      "timeout": 1800,
+      "max_turns": 20,
+      "max_cost_usd": 5,
+      "unreported_cost_usd": 1,
+      "fallback": [
+        { "runtime": "claude-code", "model": "sonnet" }
+      ],
+      "fallback_on": ["RATE_LIMIT", "SERVICE_UNAVAILABLE", "QUOTA_EXHAUSTED"]
+    }
+  }
+}
+```
+
+- 缺省的 QA、Engineer 使用 Pi 和 `model`，Reviewer、Investigator 使用 Pi 和 `review_model`。每组角色都已显式配置时可以省略该组默认模型。配置 `architect` 后，验收未通过且环境可用的 Goal 会先获得一份只读建议，同一集成 SHA 上复用。
+- 主选 Pi 时，QA 补测及 `engineer_mode=tools` 的 Engineer 可以使用受控工具。Codex 和 Claude Code 在独立空目录中返回结构化 JSON。控制器按角色和合同检查修改、代写文件、验证 Git 差异并提交。外部 CLI 回退到 Pi 时仍用结构化请求。该模式只看到提供的上下文，建议在 `context` 中列出相关头文件、接口和示例。
+- `fallback` 按数组顺序依次尝试。`fallback_on` 默认包含示例中的三种错误，也可显式加入 `TIMEOUT`、`CLI_UNAVAILABLE`。没有可用备用项或未匹配切换条件时，限流、服务不可用和超时在当前目标上最多尝试三次。认证失败、审查驳回、格式不合规、越权和预算耗尽不会触发换模型。
+- `timeout` 是单次 CLI 调用的秒数，受批次剩余时间限制。`max_turns` 和 `max_cost_usd` 限制一次角色请求，重试与备用项共享额度。全局 `budget` 继续生效。CLI 未提供金额时，报告列为未报价，并按 `unreported_cost_usd` 扣减预算。该值默认 0，使用只报告 token 的 CLI 时建议显式设置。扣额是预算估算，无法保证供应商的最终账单金额。
+- Pi 工具会话约每两秒核对一次已写入的用量，结构化调用在进程返回后核对。用量延迟期间可能多发出请求，超限结果会被拒绝。切换只会把同一合同所需的上下文传给清单中列出的备用 CLI。
+- 每次调用使用独立的 `<目标>-attempt-*/<角色>-call-*/`，保存 `runtime.json`、会话摘要或原生会话、标准输出与诊断日志。回退重新从该步骤的输入提交开始，沿用原始目标、锁定测试和反馈。跨 CLI 不复用原生会话 ID。Dashboard 显示实际路由、切换来源和费用状态，SQLite 记录 `FALLBACK` 与 `RETRY`。
+- Pi 工具调用失败且留有合法改动时，控制器把范围内文件的有限摘录保存到 `handoff.json`，供同一步骤重试或回退时参考。草稿未经验证，下一次调用需要从干净提交重新提出修改。角色越权或意外提交会中止切换。
 
 ---
 
@@ -22,6 +65,8 @@ MGIP 的 V2 Agent 系统：把 Pi 当作真正的 Agent 运行时（会话、工
 | `tools/agent/roles/*.md` | 声明式角色：`qa`、`engineer`、`reviewer`、`investigator`、`architect`。frontmatter 里是 `tools` / `write_mode`，正文是角色职责 |
 | `tools/agent/mgip_policy/index.ts` | Pi 扩展：四域写权限进程内实时拦截、`run_tier0_check` 受控工具、`policy-audit.jsonl` 审计 |
 | `tools/agent/pi.py` | 薄启动器：角色加载、按角色会话 `<role>.session.jsonl`、创建/无工具快速请求、工具模式 `launch()`、进程树 Watchdog、turn/费用预算熔断 |
+| `tools/agent/runtime.py` | 角色路由、调用目录、分类重试、回退、计费、预览 |
+| `tools/agent/cli_adapters.py` | Codex CLI 与 Claude Code 的非交互调用、结果解析和会话转换 |
 | `tools/agent/policy.py` | 进程外四域终审：对真实 git diff 复核（`allowed_paths`、保护域、测试只增不减、拒绝符号链接） |
 | `tools/agent/macro.py` | V2 Macro-loop 控制器：Goal 收敛、QA 驱动任务、Red-on-Base、分层门禁、故障分诊、预算/振荡停机、续跑、GC |
 | `tools/agent/dashboard.py` | 单文件只读 HTML 进度面板（实时 HTTP + 静态快照） |
@@ -65,9 +110,11 @@ pi -e ./tools/agent/mgip.ts
 
 ## 4. V2：无人值守推进 Goal 清单
 
+计划通宵运行一批研发目标时，可先看 [V3 夜间批处理设计提案](roadmap/agent/overnight-v3.md)。其中列出了 V2 的验收与恢复风险、拟议的调度规则和晨报样例。
+
 ### 4.1 写一个 `goals.json`
 
-示例（保存为仓库外的 `out/goals-001.json`）：
+以下示例展示清单结构，可保存为 `out/goals-001.json`。G101 使用聚合检查 `test.agent.cases`，运行前需确认套件中已有能验证 resize 后交换链重建的用例。若只有仓库基线用例且检查通过，V2 会直接将 G101 判为已满足，跳过 QA 补测。
 
 ```json
 {
@@ -130,7 +177,7 @@ python -B -m tools.agent.macro pause   --goals out/goals-001.json --policy valid
 python -B -m tools.agent.macro verify  --goals out/goals-001.json --policy validation/policies/windows.json --state out/goals-run-001
 ```
 
-每次 `run`/`resume` 在中断后会从 `state.sqlite` + `ledger.json` 与已推进的集成分支续跑；`verify` 返回 0 才代表当前链完整收敛（`CONVERGED` 或 `PARTIAL_DEFERRED`）。
+`run` 和 `resume` 读取已有状态与集成分支后继续调度。V2 的 `run` 和 `verify` 都可能对 `PARTIAL_DEFERRED` 返回 0。判断整批是否完成时，请查看 `report.json` 中的 `status`、各目标的专项验收证据和最终 Tier 2 结果。当前 `verify` 只复核部分证据。
 
 ### 4.3 一个 Goal 内部发生什么
 
@@ -205,7 +252,7 @@ python -B -m tools.agent.dashboard --state out/goals-run-001 --once out/goals-ru
 
 - 顶栏：里程碑、状态、集成分支 HEAD、已用预算/费用、状态目录占用与磁盘余量；
 - **Goals**：每个 Goal 的状态、证据与原因、测试 SHA 与修订次数；
-- **Agents (Pi sessions)**：按 `*.session.jsonl` 展示每个角色实例的状态（RUNNING/IDLE）、turns、tokens、费用、最近工具调用与末尾文本；
+- **Agents** 展示每个角色的 CLI、模型、回退来源、调用状态、轮数、tokens、费用与最近工具调用。旧版 Pi 会话仍可读取。
 - **Gate results**：每次检查的结果、原因、耗时与输出目录；
 - **Events** 与 **Policy decisions**：状态迁移与放行/拦截记录。
 

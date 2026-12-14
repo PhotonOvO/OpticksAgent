@@ -1,0 +1,68 @@
+{
+  "milestone": "MIXED-CLI",
+  "authorized": false,
+  "base": "HEAD",
+  "engineer_mode": "tools",
+  "roles": {
+    "architect": {
+      "runtime": "claude-code",
+      "model": "opus",
+      "timeout": 600,
+      "max_cost_usd": 2
+    },
+    "qa": {
+      "runtime": "pi",
+      "model": "deepseek/deepseek-v4-flash-responses",
+      "timeout": 1200,
+      "max_turns": 24
+    },
+    "engineer": {
+      "runtime": "codex",
+      "model": "gpt-5.4",
+      "timeout": 3600,
+      "max_turns": 40,
+      "max_cost_usd": 6,
+      "unreported_cost_usd": 1.5,
+      "fallback": [
+        { "runtime": "claude-code", "model": "sonnet" },
+        { "runtime": "pi", "model": "deepseek/deepseek-v4-flash-responses" }
+      ],
+      "fallback_on": ["RATE_LIMIT", "SERVICE_UNAVAILABLE", "QUOTA_EXHAUSTED", "TIMEOUT"]
+    },
+    "reviewer": {
+      "runtime": "claude-code",
+      "model": "sonnet",
+      "timeout": 900,
+      "max_cost_usd": 3
+    },
+    "investigator": {
+      "runtime": "codex",
+      "model": "gpt-5.4",
+      "unreported_cost_usd": 1
+    }
+  },
+  "goals": [
+    {
+      "id": "G101",
+      "title": "Record swapchain rebuild",
+      "spec": "After resizing, demonstrate swapchain recreation and a presented frame at the new dimensions.",
+      "acceptance": ["runtime.resize"],
+      "dependencies": [],
+      "allowed_paths": ["render/RenderDevice.cpp"],
+      "context": ["render/RenderDevice.h"],
+      "test_globs": ["tests/agent_cases/test_*.py"],
+      "checks": ["test.agent.cases"],
+      "priority": 1,
+      "max_repairs": 2,
+      "max_test_revisions": 2
+    }
+  ],
+  "milestone_checks": [],
+  "budget": {
+    "max_seconds": 28800,
+    "max_tasks": 60,
+    "max_cost_usd": 30,
+    "max_no_progress": 3,
+    "min_free_gb": 20
+  }
+}

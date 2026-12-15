@@ -1,8 +1,8 @@
 # Opticks Agent v2（Pi、Codex CLI、Claude Code）
 
-MGIP 的 Macro 控制器执行一份冻结的 Goal 清单。默认使用 Pi，也可以[按角色配置不同的 CLI、模型和备用项](#按角色选择-cli-与模型)。
+OpticksAgent 的 Macro 控制器执行一份冻结的 Goal 清单。默认使用 Pi，也可以[按角色配置不同的 CLI、模型和备用项](#按角色选择-cli-与模型)。
 
-> 本仓库是 V2 源码镜像。角色路由预览可直接在这里执行。完整运行需要 MGIP 主仓库的 `tools/validation/`、项目策略、应用源码与构建环境。项目相关命令以 MGIP 根目录为工作目录。
+> 本仓库是 V2 源码镜像。角色路由预览和 [Pi 原生 RenderDoc 调试](#pi-原生-renderdoc-调试)可在这里使用。完整运行需要 OpticksAgent 主仓的 `tools/validation/`、项目策略、应用源码与构建环境。项目相关命令以 OpticksAgent 根目录为工作目录。
 
 ---
 
@@ -21,9 +21,9 @@ python -B -m tools.agent.runtime --goals roadmap/agent/goals-mixed.example.json
 
 | `runtime` | PATH 中的命令 | 可选的入口环境变量 | 工作方式 |
 | --- | --- | --- | --- |
-| `pi` | `pi` | `MGIP_PI` | 原生工具会话或结构化请求 |
-| `codex` | `codex` | `MGIP_CODEX` | `exec --json`，只读沙箱，控制器提供文件上下文 |
-| `claude-code` | `claude` | `MGIP_CLAUDE` | `-p --output-format json`，禁用内置工具，控制器提供文件上下文 |
+| `pi` | `pi` | `OPTICKS_AGENT_PI` | 原生工具会话或结构化请求 |
+| `codex` | `codex` | `OPTICKS_AGENT_CODEX` | `exec --json`，只读沙箱，控制器提供文件上下文 |
+| `claude-code` | `claude` | `OPTICKS_AGENT_CLAUDE` | `-p --output-format json`，禁用内置工具，控制器提供文件上下文 |
 
 环境变量填写可执行文件路径。模型名使用对应 CLI 认识的标识，不在清单里写命令行、密钥或任意启动参数。示例里的模型和 `runtime.resize` 是配置示意。正式运行前按项目策略选择专项检查、配置可用的模型、固定基线 SHA 并授权。改变清单、角色或启动器后需要重新 plan 到新状态目录。
 
@@ -63,7 +63,9 @@ python -B -m tools.agent.runtime --goals roadmap/agent/goals-mixed.example.json
 | 路径 | 作用 |
 | --- | --- |
 | `tools/agent/roles/*.md` | 声明式角色：`qa`、`engineer`、`reviewer`、`investigator`、`architect`。frontmatter 里是 `tools` / `write_mode`，正文是角色职责 |
-| `tools/agent/mgip_policy/index.ts` | Pi 扩展：四域写权限进程内实时拦截、`run_tier0_check` 受控工具、`policy-audit.jsonl` 审计 |
+| `tools/agent/opticks_agent_policy/index.ts` | Pi 扩展：四域写权限进程内实时拦截、`run_tier0_check` 受控工具、`policy-audit.jsonl` 审计 |
+| `tools/agent/rdc/index.ts` | Pi 原生 `/rdc` 命令和只读 `rdc_inspect` 工具 |
+| `tools/agent/graphics.py` | 夜间任务的抓帧指纹、调查合同、证据校验与报告 |
 | `tools/agent/pi.py` | 薄启动器：角色加载、按角色会话 `<role>.session.jsonl`、创建/无工具快速请求、工具模式 `launch()`、进程树 Watchdog、turn/费用预算熔断 |
 | `tools/agent/runtime.py` | 角色路由、调用目录、分类重试、回退、计费、预览 |
 | `tools/agent/cli_adapters.py` | Codex CLI 与 Claude Code 的非交互调用、结果解析和会话转换 |
@@ -72,7 +74,7 @@ python -B -m tools.agent.runtime --goals roadmap/agent/goals-mixed.example.json
 | `tools/agent/dashboard.py` | 单文件只读 HTML 进度面板（实时 HTTP + 静态快照） |
 | `validation/schemas/goals.json` | `goals.json` 的 JSON Schema |
 | `tests/agent_cases/` | 受控验收测试目录（QA 只增不减地新增 `test_*.py`） |
-| `tools/agent/mgip.ts` | 交互式 Pi 扩展（`/mgip …` 命令） |
+| `tools/agent/opticks.ts` | 交互式 Pi 扩展（`/opticks …` 命令） |
 
 角色写入域一览：
 
@@ -86,25 +88,53 @@ python -B -m tools.agent.runtime --goals roadmap/agent/goals-mixed.example.json
 
 ## 3. 在 Pi 里交互使用（新用户最快上手）
 
-在 MGIP 仓库根目录启动加载了 MGIP 扩展的 Pi：
+### Pi 原生 RenderDoc 调试
+
+参考 [RDC-Agent](https://github.com/haolange/RDC-Agent) 的证据组织方式。Pi 负责对话、选模型和调用工具，`rdc-cli` 负责本机 RenderDoc 回放。只打开已有、可信的 `.rdc`，不会启动被调试程序或修改 Shader。抓帧可能含私有素材和代码，查询摘要和符合条件的图片会进入所选模型的上下文。
+
+在仓库根目录运行下面的 PowerShell 命令。扩展按 Pi 1.9.1 和 `rdc-cli` 0.6.1 的接口编写。`rdc doctor` 可以检查 RenderDoc Python 模块与本机环境。需要指定 `rdc` 时，将 `OPTICKS_AGENT_RDC` 设为可执行文件的绝对路径。
+
+```powershell
+rdc doctor
+pi --no-approve --no-extensions --no-mcp -e ./tools/agent/rdc/index.ts --tools rdc_inspect --rdc-capture "D:\captures\frame.rdc"
+```
+
+也可以省略 `--rdc-capture` 和路径，进入 Pi 后输入 `/rdc D:\captures\frame.rdc`。每个会话绑定一个抓帧，输入 `/rdc` 查看绑定和证据目录。示例启动参数仅开放回放查询。只用 `-e` 加载扩展会保留原会话已有的工具和权限。
+
+例如，可以直接在 Pi 里输入这段话。
+
+> EID 842 后屏幕中心变黑。先查 (960, 540) 的像素历史和颜色，找到最后一次写入，再看深度测试、混合状态和 PS 绑定。导出颜色附件，按证据编号列出观察、可能原因和还缺的验证。
+
+| 排查目标 | `rdc_inspect` 的 `op` |
+| --- | --- |
+| 从整帧缩小到具体绘制 | `info`、`stats`、`passes`、`pass`、`events`、`event`、`draws`、`draw` |
+| 核对管线、Shader 和资源读写 | `pipeline`、`bindings`、`shader`、`resource`、`usage`、`log` |
+| 分析单个像素 | `pixel`（历史）、`pick-pixel`（取色）、`debug-pixel`（Shader 调试） |
+| 检查渲染目标与纹理 | `rt`（颜色、深度、叠加层）、`texture`、`tex-stats` |
+
+首次查询创建独立的命名回放，Pi 正常退出时关闭它。交互会话最多查询 40 次。`~/.pi/agent/opticks-agent-rdc/<会话>/` 保存 `evidence.jsonl` 和带编号的 JSON 或 PNG。文本预览最多 8000 字符，非有限浮点值以同名字符串归档。图片只在模型支持且大小不超过 3 MiB 和 8,388,608 像素时尝试内联，Pi 的图像隐私设置仍生效。
+
+### OpticksAgent 控制器命令
+
+在 OpticksAgent 仓库根目录启动加载了 OpticksAgent 扩展的 Pi：
 
 ```sh
-pi -e ./tools/agent/mgip.ts
+pi -e ./tools/agent/opticks.ts
 ```
 
 常用命令（在 Pi 会话里输入）：
 
 ```text
-/mgip audit                         # 仓库审计，输出 out/mgip-<ts>
-/mgip check contract.gpu            # 运行单个检查
-/mgip plan <run>                    # v1 合同状态目录预览
-/mgip goals plan <run> goals.json   # 初始化 V2 Goal 状态
-/mgip goals run <run> goals.json    # 执行 V2 Goal 收敛
-/mgip goals status <run> goals.json # 查看状态
-/mgip dashboard <run> [port]        # 启动 HTML 进度面板（默认 8765）
+/opticks audit                         # 仓库审计，输出 out/opticks-<ts>
+/opticks check contract.gpu            # 运行单个检查
+/opticks plan <run>                    # v1 合同状态目录预览
+/opticks goals plan <run> goals.json   # 初始化 V2 Goal 状态
+/opticks goals run <run> goals.json    # 执行 V2 Goal 收敛
+/opticks goals status <run> goals.json # 查看状态
+/opticks dashboard <run> [port]        # 启动 HTML 进度面板（默认 8765）
 ```
 
-也可以不经过交互式 TUI，直接用 CLI（见下节）。交互式 `/mgip` 只做状态查询、面板与受控执行；真正的模型调用在子 Pi 进程或 CLI 中发生。
+也可以不经过交互式 TUI，直接用 CLI（见下节）。交互式 `/opticks` 只做状态查询、面板与受控执行；真正的模型调用在子 Pi 进程或 CLI 中发生。
 
 ---
 
@@ -159,6 +189,27 @@ pi -e ./tools/agent/mgip.ts
 - `acceptance` / `checks` / `milestone_checks` 必须是策略里存在的检查名（`validation/policies/windows.json`）。
 - `engineer_mode` 可选 `tools`（默认，多轮工具会话）或 `fast`（单轮精确 JSON edits，较快）。
 
+#### 夜间任务可选的图形调查
+
+在需要分析抓帧的单个 Goal 里加入 `graphics` 字段。`capture` 必填，支持绝对路径或相对项目根目录的路径。可另填 `sha256`（64 位小写十六进制）、`eid`、`pixel`（必须同时给出 `eid`）和 `max_queries`（每次 Pi 会话 1–40，默认 12）。
+
+```json
+{
+  "graphics": {
+    "capture": "D:/captures/frame.rdc",
+    "eid": 842,
+    "pixel": { "x": 960, "y": 540 },
+    "max_queries": 12
+  }
+}
+```
+
+- `plan` 解析路径并计算抓帧 SHA-256。使用图形调查时，`investigator` 和它的所有备用模型都必须使用 `runtime: "pi"`。缺省使用 Pi 和 `review_model`。其他角色保留各自的配置。
+- 初次验收后，即使检查已通过，显式配置的调查仍会执行。它占用一次任务额度，沿用角色和批次预算。控制器提供合同范围内的源码摘录，调查会话仅开放 `rdc_inspect`。同一提交上恢复时，已完成的调查通过证据复核后可复用。
+- 每条观察必须引用成功的 JSON 查询。指定 EID 或像素时，至少一条引用要精确命中。PNG 可以作为补充。缺少回放环境、抓帧改变或引用无效时，目标进入 `DEFERRED_EXTERNAL`。模型调用错误仍按原有重试和预算规则处理。
+- QA 和 Engineer 接收有长度限制的诊断摘要。**输入抓帧只能说明当时的渲染状态。** 修复是否生效仍取决于 `acceptance` 中针对新构建的检查，建议配置实际图像回归门禁。
+- `report.md`、`report.json` 与 Dashboard 展示观察、假设、待确认项和证据路径。原始产物在状态目录的 `<目标>-attempt-*/investigator-call-*/rdc/`。`verify` 可离线复核已满足目标的 Pi 调用记录、抓帧和会话标识、文件哈希及引用，无需重新加载抓帧。
+
 ### 4.2 运行
 
 ```sh
@@ -181,7 +232,7 @@ python -B -m tools.agent.macro verify  --goals out/goals-001.json --policy valid
 
 ### 4.3 一个 Goal 内部发生什么
 
-1. 在集成分支 HEAD 上运行 `acceptance` 检查：
+1. 在集成分支 HEAD 上运行 `acceptance` 检查，并完成该 Goal 配置的可选图形调查。
    - 全部 PASS → Goal `SATISFIED`；
    - 有检查被环境阻塞（平台/SDK/资源缺失）→ `DEFERRED_EXTERNAL`，继续推进其它 Goal。
 2. 否则用户/QA 走无工具快速路径决定动作（只返回 JSON）：
@@ -223,7 +274,7 @@ python -B -m tools.agent.macro verify  --goals out/goals-001.json --policy valid
 | 域 3 | 产品源码 `allowed_paths` | 仅 Engineer |
 | 域 4 | 封存证据 `manifest.json` / `result.json` / `review.json` | 确定性 Gate + 独立 Reviewer |
 
-双重强制：子 Pi 进程加载 `tools/agent/mgip_policy/index.ts`（`pi.on("tool_call")` 实时拦截，缺合同/越权直接 `{ block: true }`，写 `policy-audit.jsonl`），退出后控制器再用 `tools/agent/policy.py` 对真实 diff 复核。该扩展只在 `MGIP_SUBAGENT=1` 或 `MGIP_POLICY` 存在时生效，Owner 自己的交互式 Pi 会话不受影响。
+双重强制：子 Pi 进程加载 `tools/agent/opticks_agent_policy/index.ts`（`pi.on("tool_call")` 实时拦截，缺合同/越权直接 `{ block: true }`，写 `policy-audit.jsonl`），退出后控制器再用 `tools/agent/policy.py` 对真实 diff 复核。该扩展只在 `OPTICKS_AGENT_SUBAGENT=1` 或 `OPTICKS_AGENT_POLICY` 存在时生效，Owner 自己的交互式 Pi 会话不受影响。
 
 ---
 
@@ -256,11 +307,11 @@ python -B -m tools.agent.dashboard --state out/goals-run-001 --once out/goals-ru
 - **Gate results**：每次检查的结果、原因、耗时与输出目录；
 - **Events** 与 **Policy decisions**：状态迁移与放行/拦截记录。
 
-`macro.py` 在每次状态跃迁后会自动刷新 `<state>/dashboard.html`。交互式 Pi 里可用 `/mgip dashboard <run> [port]` 启动。
+`macro.py` 在每次状态跃迁后会自动刷新 `<state>/dashboard.html`。交互式 Pi 里可用 `/opticks dashboard <run> [port]` 启动。
 
 ---
 
-## 8. 运行测试（在 MGIP 仓库根目录）
+## 8. 运行测试（在 OpticksAgent 仓库根目录）
 
 ```sh
 python3 -B -m unittest discover -s tests/agent -v        # 含 launcher / policy / dashboard / macro
@@ -272,7 +323,7 @@ python3 -B -m unittest discover -s tests/agent_cases -v # 受控测试入口
 
 - `tests/agent/test_launcher.py` 中的 TypeScript 策略扩展测试需要 `node`（缺少时自动 skip）。
 - `policy` / `macro` 测试使用临时 git 仓库与 stub 模型调用，不访问外部模型，也不需要 GPU。
-- 当前这些测试依赖 MGIP 主仓库的 `tools/validation/` 与 `tools/agent/core.py`；本仓库只保存 V2 源码镜像时无法独立跑全部测试。
+- 当前这些测试依赖 OpticksAgent 主仓的 `tools/validation/` 与 `tools/agent/core.py`；本仓库只保存 V2 源码镜像时无法独立跑全部测试。
 
 ---
 
@@ -281,4 +332,4 @@ python3 -B -m unittest discover -s tests/agent_cases -v # 受控测试入口
 - V2 模块（Phase 1–5）已通过确定性单测与 CLI smoke（stub 模型、临时仓库）；**尚未在真实模型 + Windows/Vulkan 构建 + GPU 运行上跑过完整 Goal 收敛**。
 - `run_tier0_check` 与 Windows 进程树回收（`taskkill /T /F`）只经过接口/单测级验证，未在 Windows 实机跑全链。
 - 工作树隔离与哈希校验面向可信本机；未实现操作系统级沙箱、远程 Worker、费用精确计费与自动 push。
-- v1 合同编排器（`tools/agent/orchestrator.py`、`planner.py`、`gates.py`）仍保留在 MGIF，可继续使用，但不在 V2 Macro-loop 路径内。
+- v1 合同编排器（`tools/agent/orchestrator.py`、`planner.py`、`gates.py`）仍保留在 OpticksAgent 主仓，可继续使用，但不在 V2 Macro-loop 路径内。

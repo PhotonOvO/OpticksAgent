@@ -148,13 +148,13 @@ def ask(out: Path, runtime: str, model: str, role: str, payload: dict, *,
     argv = _command(runtime, model, max_cost_usd, max_turns)
     # Preserve the selected runtime's sign-in, without forwarding the other CLI's
     # provider variables or a parent Pi tool contract to this subprocess.
-    excluded = ("MGIP_POLICY", "MGIP_SUBAGENT", "PI_CODING_AGENT_DIR")
+    excluded = ("OPTICKS_AGENT_POLICY", "OPTICKS_AGENT_SUBAGENT", "PI_CODING_AGENT_DIR")
     excluded += ("ANTHROPIC_", "CLAUDE_") if runtime == "codex" else ("OPENAI_", "CODEX_")
     env = {key: value for key, value in os.environ.items()
            if not key.upper().startswith(excluded)}
     if runtime == "claude-code":
         env["CLAUDE_CODE_SAFE_MODE"] = "1"
-    with tempfile.TemporaryDirectory(prefix="mgip-cli-") as cwd:
+    with tempfile.TemporaryDirectory(prefix="opticks-agent-cli-") as cwd:
         code = pi.run_process(argv, Path(cwd), log, timeout, stdin=prompt,
                               env=env, stderr_log=err)
 

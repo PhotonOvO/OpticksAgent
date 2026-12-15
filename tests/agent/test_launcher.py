@@ -11,14 +11,14 @@ from unittest.mock import patch
 
 from tools.agent import pi
 
-EXTENSION = Path(__file__).resolve().parents[2] / "tools/agent/mgip_policy/index.ts"
+EXTENSION = Path(__file__).resolve().parents[2] / "tools/agent/opticks_agent_policy/index.ts"
 
 NODE_DRIVER = r"""
 import * as fs from "node:fs";
 import { pathToFileURL } from "node:url";
 
-const mod = await import(pathToFileURL(process.env.MGIP_EXT).href);
-const cases = JSON.parse(fs.readFileSync(process.env.MGIP_CASES, "utf8"));
+const mod = await import(pathToFileURL(process.env.OPTICKS_AGENT_EXT).href);
+const cases = JSON.parse(fs.readFileSync(process.env.OPTICKS_AGENT_CASES, "utf8"));
 const direct = cases.map((c) => mod.decidePolicy(c.event, c.contract));
 
 const handlers = [];
@@ -27,11 +27,11 @@ const entry = handlers.find(([name]) => name === "tool_call");
 if (!entry) throw new Error("tool_call handler missing");
 const handled = [];
 for (const c of cases.filter((c) => c.handler)) {
-  process.env.MGIP_POLICY = c.contractFile;
+  process.env.OPTICKS_AGENT_POLICY = c.contractFile;
   const r = await entry[1](c.event, {});
   handled.push(r ?? null);
 }
-fs.writeFileSync(process.env.MGIP_OUT, JSON.stringify({ direct, handled }));
+fs.writeFileSync(process.env.OPTICKS_AGENT_OUT, JSON.stringify({ direct, handled }));
 """
 
 
@@ -63,8 +63,8 @@ class PolicyExtensionTest(unittest.TestCase):
         cases_file = self.base / "cases.json"
         out_file = self.base / "result.json"
         cases_file.write_text(json.dumps(cases))
-        env = dict(os.environ, MGIP_EXT=str(EXTENSION), MGIP_CASES=str(cases_file),
-                   MGIP_OUT=str(out_file))
+        env = dict(os.environ, OPTICKS_AGENT_EXT=str(EXTENSION), OPTICKS_AGENT_CASES=str(cases_file),
+                   OPTICKS_AGENT_OUT=str(out_file))
         import subprocess
         script = self.base / "driver.mjs"
         script.write_text(NODE_DRIVER)
@@ -122,9 +122,9 @@ class PolicyExtensionTest(unittest.TestCase):
         self.assertEqual(set(lines[0]), {"at", "role", "tool", "path", "allow", "reason"})
 
     def test_missing_contract_fails_closed(self):
-        env = dict(os.environ, MGIP_EXT=str(EXTENSION), MGIP_CASES=str(self.base / "c.json"),
-                   MGIP_OUT=str(self.base / "r.json"), MGIP_SUBAGENT="1")
-        env.pop("MGIP_POLICY", None)
+        env = dict(os.environ, OPTICKS_AGENT_EXT=str(EXTENSION), OPTICKS_AGENT_CASES=str(self.base / "c.json"),
+                   OPTICKS_AGENT_OUT=str(self.base / "r.json"), OPTICKS_AGENT_SUBAGENT="1")
+        env.pop("OPTICKS_AGENT_POLICY", None)
         (self.base / "c.json").write_text(json.dumps([
             dict(contract=None, contractFile=str(self.base / "missing.json"),
                  event=dict(toolName="write", input=dict(path="render/RenderDevice.cpp")),
@@ -137,13 +137,13 @@ class PolicyExtensionTest(unittest.TestCase):
         script.write_text(
             'import * as fs from "node:fs";\n'
             'import { pathToFileURL } from "node:url";\n'
-            'const mod = await import(pathToFileURL(process.env.MGIP_EXT).href);\n'
+            'const mod = await import(pathToFileURL(process.env.OPTICKS_AGENT_EXT).href);\n'
             'const handlers = []; mod.default({ on: (n, f) => handlers.push([n, f]), registerTool: () => {} });\n'
             'const h = handlers[0][1]; const out = [];\n'
-            'for (const c of JSON.parse(fs.readFileSync(process.env.MGIP_CASES, "utf8"))) {\n'
-            '  process.env.MGIP_POLICY = c.contractFile; out.push((await h(c.event, {})) ?? null);\n'
+            'for (const c of JSON.parse(fs.readFileSync(process.env.OPTICKS_AGENT_CASES, "utf8"))) {\n'
+            '  process.env.OPTICKS_AGENT_POLICY = c.contractFile; out.push((await h(c.event, {})) ?? null);\n'
             '}\n'
-            'fs.writeFileSync(process.env.MGIP_OUT, JSON.stringify(out));\n')
+            'fs.writeFileSync(process.env.OPTICKS_AGENT_OUT, JSON.stringify(out));\n')
         import subprocess
         subprocess.run(["node", str(script)], env=env, check=True, timeout=60,
                        capture_output=True, text=True)
@@ -152,10 +152,10 @@ class PolicyExtensionTest(unittest.TestCase):
         self.assertIsNone(read_allowed)
 
     def test_interactive_owner_session_is_inert(self):
-        env = dict(os.environ, MGIP_EXT=str(EXTENSION), MGIP_CASES=str(self.base / "c.json"),
-                   MGIP_OUT=str(self.base / "r.json"))
-        env.pop("MGIP_POLICY", None)
-        env.pop("MGIP_SUBAGENT", None)
+        env = dict(os.environ, OPTICKS_AGENT_EXT=str(EXTENSION), OPTICKS_AGENT_CASES=str(self.base / "c.json"),
+                   OPTICKS_AGENT_OUT=str(self.base / "r.json"))
+        env.pop("OPTICKS_AGENT_POLICY", None)
+        env.pop("OPTICKS_AGENT_SUBAGENT", None)
         (self.base / "c.json").write_text(json.dumps([
             dict(contract=None, contractFile=str(self.base / "missing.json"),
                  event=dict(toolName="write", input=dict(path="render/RenderDevice.cpp")),
@@ -165,13 +165,13 @@ class PolicyExtensionTest(unittest.TestCase):
         script.write_text(
             'import * as fs from "node:fs";\n'
             'import { pathToFileURL } from "node:url";\n'
-            'const mod = await import(pathToFileURL(process.env.MGIP_EXT).href);\n'
+            'const mod = await import(pathToFileURL(process.env.OPTICKS_AGENT_EXT).href);\n'
             'const handlers = []; mod.default({ on: (n, f) => handlers.push([n, f]), registerTool: () => {} });\n'
             'const h = handlers[0][1]; const out = [];\n'
-            'for (const c of JSON.parse(fs.readFileSync(process.env.MGIP_CASES, "utf8"))) {\n'
+            'for (const c of JSON.parse(fs.readFileSync(process.env.OPTICKS_AGENT_CASES, "utf8"))) {\n'
             '  out.push((await h(c.event, {})) ?? null);\n'
             '}\n'
-            'fs.writeFileSync(process.env.MGIP_OUT, JSON.stringify(out));\n')
+            'fs.writeFileSync(process.env.OPTICKS_AGENT_OUT, JSON.stringify(out));\n')
         import subprocess
         subprocess.run(["node", str(script)], env=env, check=True, timeout=60,
                        capture_output=True, text=True)
@@ -202,17 +202,17 @@ class PolicyExtensionTest(unittest.TestCase):
         driver.write_text(
             'import * as fs from "node:fs";\n'
             'import { pathToFileURL } from "node:url";\n'
-            'const mod = await import(pathToFileURL(process.env.MGIP_EXT).href);\n'
+            'const mod = await import(pathToFileURL(process.env.OPTICKS_AGENT_EXT).href);\n'
             'const tools = [];\n'
             'mod.default({ on: () => {}, registerTool: (t) => tools.push(t) });\n'
             'const tool = tools.find((t) => t.name === "run_tier0_check");\n'
             'const ok = await tool.execute("1", { name: "echo" });\n'
             'const bad = await tool.execute("2", { name: "arbitrary" });\n'
-            'fs.writeFileSync(process.env.MGIP_OUT, JSON.stringify({\n'
+            'fs.writeFileSync(process.env.OPTICKS_AGENT_OUT, JSON.stringify({\n'
             '  names: tools.map((t) => t.name), ok, bad}));\n')
         out_file = self.base / "tier0-out.json"
-        env = dict(os.environ, MGIP_EXT=str(EXTENSION), MGIP_OUT=str(out_file),
-                   MGIP_POLICY=str(contract_file), MGIP_SUBAGENT="1")
+        env = dict(os.environ, OPTICKS_AGENT_EXT=str(EXTENSION), OPTICKS_AGENT_OUT=str(out_file),
+                   OPTICKS_AGENT_POLICY=str(contract_file), OPTICKS_AGENT_SUBAGENT="1")
         import subprocess
         subprocess.run(["node", str(driver)], env=env, check=True, timeout=60)
         result = json.loads(out_file.read_text())
@@ -287,12 +287,12 @@ class LauncherTest(unittest.TestCase):
 
     def test_launch_contract_and_budget_fuse(self):
         # The stub Pi appends two assistant messages to the session path taken from argv
-        # and echoes MGIP_POLICY so the test can prove the contract reached the child.
+        # and echoes OPTICKS_AGENT_POLICY so the test can prove the contract reached the child.
         stub = (
             "import json, os, sys\n"
             "sys.stdin.read()\n"
             "session = sys.argv[sys.argv.index('--session') + 1]\n"
-            "print(os.environ['MGIP_POLICY'])\n"
+            "print(os.environ['OPTICKS_AGENT_POLICY'])\n"
             "for i in range(2):\n"
             "    with open(session, 'a', encoding='utf8') as fh:\n"
             "        fh.write(json.dumps({'type': 'message', 'message': {'role': 'assistant',\n"

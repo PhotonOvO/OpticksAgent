@@ -126,6 +126,27 @@
             "type": "string",
             "minLength": 1
           },
+          "graphics": {
+            "type": "object",
+            "properties": {
+              "capture": { "type": "string", "pattern": "^[^\\x00\\r\\n]+\\.[rR][dD][cC]$" },
+              "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+              "eid": { "type": "integer", "minimum": 1, "maximum": 4294967295 },
+              "pixel": {
+                "type": "object",
+                "properties": {
+                  "x": { "type": "integer", "minimum": 0, "maximum": 65535 },
+                  "y": { "type": "integer", "minimum": 0, "maximum": 65535 }
+                },
+                "required": ["x", "y"],
+                "additionalProperties": false
+              },
+              "max_queries": { "type": "integer", "minimum": 1, "maximum": 40 }
+            },
+            "required": ["capture"],
+            "dependentRequired": { "pixel": ["eid"] },
+            "additionalProperties": false
+          },
           "acceptance": {
             "type": "array",
             "items": {

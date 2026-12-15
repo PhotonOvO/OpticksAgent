@@ -6,7 +6,7 @@ and the policy extension live under tools/agent/ and are passed to Pi by explici
 path. The fast path used by the orchestrator (--print --no-tools, one JSON
 request) stays unchanged except that every request now writes its own
 <role>.session.jsonl next to the attempt logs, which the HTML dashboard reads.
-The tool-enabled path starts a Pi subprocess through the mgip-policy extension
+The tool-enabled path starts a Pi subprocess through the opticks-agent-policy extension
 and enforces the four-domain write boundary both in-process and afterwards.
 """
 from contextlib import ExitStack, contextmanager
@@ -23,7 +23,8 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 ROLES = Path(__file__).resolve().parent / "roles"
-POLICY_EXTENSION = Path(__file__).resolve().parent / "mgip_policy" / "index.ts"
+POLICY_EXTENSION = Path(__file__).resolve().parent / "opticks_agent_policy" / "index.ts"
+RDC_EXTENSION = Path(__file__).resolve().parent / "rdc" / "index.ts"
 DEFAULT_TEST_GLOBS = ("tests/render/agent_*.cpp", "tests/agent_cases/test_*.py")
 ROLE_NAME = re.compile(r"[a-z][a-z0-9-]*")
 SESSION_ROLE = re.compile(r"[a-z0-9][a-z0-9._-]*")
@@ -74,8 +75,8 @@ def classify_failure(text):
 
 def cli_command(runtime):
     """Resolve only installed CLIs or owner-selected executables, never goal-supplied commands."""
-    name, variable = {"pi": ("pi", "MGIP_PI"), "codex": ("codex", "MGIP_CODEX"),
-                      "claude-code": ("claude", "MGIP_CLAUDE")}[runtime]
+    name, variable = {"pi": ("pi", "OPTICKS_AGENT_PI"), "codex": ("codex", "OPTICKS_AGENT_CODEX"),
+                      "claude-code": ("claude", "OPTICKS_AGENT_CLAUDE")}[runtime]
     resolved = shutil.which(os.environ.get(variable) or name)
     if not resolved:
         raise CallFailed(f"{name} executable not found (check {variable} or PATH)", "CLI_UNAVAILABLE")
@@ -415,8 +416,11 @@ def session_usage(session):
 def agent_argv(model, role_def, session):
     """Build the tool-enabled sub-agent argv (policy extension + role prompt)."""
     command = pi_command()
+    extensions = ["-e", str(POLICY_EXTENSION)]
+    if "rdc_inspect" in role_def["tools"]:
+        extensions.extend(["-e", str(RDC_EXTENSION)])
     argv = [*command, "--print", "--no-approve", "--offline",
-            "--no-extensions", "-e", str(POLICY_EXTENSION),
+            "--no-extensions", *extensions,
             "--no-context-files", "--no-prompt-templates", "--no-skills",
             "--tools", ",".join(role_def["tools"]),
             "--append-system-prompt", role_def["prompt"],
@@ -427,7 +431,8 @@ def agent_argv(model, role_def, session):
 
 
 def launch(out, model, role_name, prompt, *, cwd, allowed_paths=(), test_globs=DEFAULT_TEST_GLOBS,
-           write_mode=None, timeout=1800, max_turns=None, max_cost_usd=None, tier0=None):
+           write_mode=None, timeout=1800, max_turns=None, max_cost_usd=None, tier0=None,
+           graphics=None):
     """Run one bounded tool-enabled sub-agent session with the policy extension.
 
     The contract file carries the write domain for this run; the controller must
@@ -445,6 +450,14 @@ def launch(out, model, role_name, prompt, *, cwd, allowed_paths=(), test_globs=D
     contract = dict(role=role_name, cwd=str(Path(cwd).resolve()),
                     allowed_paths=list(allowed_paths), test_globs=list(test_globs),
                     write_mode=write_mode, audit=str(out / "policy-audit.jsonl"))
+    if graphics is not None:
+        if (role_name != "investigator" or write_mode != "none" or tier0 is not None
+                or not set(role_def["tools"]) <= {"read", "grep", "find", "ls"}):
+            raise ValueError("graphics requires a read-only investigator")
+        contract["graphics"] = graphics
+        # Feed scoped source excerpts in the request. Pi's built-in read tools
+        # otherwise accept arbitrary host paths, including outside the checkout.
+        role_def["tools"] = ["rdc_inspect"]
     if tier0 is not None:
         tier0_path = out / (role_name + ".tier0.json")
         tier0_path.write_text(json.dumps(dict(checks=tier0), indent=2) + "\n", encoding="utf8")
@@ -453,7 +466,7 @@ def launch(out, model, role_name, prompt, *, cwd, allowed_paths=(), test_globs=D
     contract_path.write_text(json.dumps(contract, indent=2) + "\n", encoding="utf8")
     session = session_path(out, role_name)
     log = out / (role_name + ".log")
-    env = dict(os.environ, MGIP_POLICY=str(contract_path), MGIP_SUBAGENT="1")
+    env = dict(os.environ, OPTICKS_AGENT_POLICY=str(contract_path), OPTICKS_AGENT_SUBAGENT="1")
     errors = log.with_suffix(".stderr.log")
     deadline = time.monotonic() + timeout
     if _LIMITS.get():
@@ -532,7 +545,7 @@ def implement(root, out, model, task, feedback):
     pending = apply_edits(root, task, response)
     git(root, "add", "--", *(str(p.relative_to(root)) for p in pending))
     git(root, "diff", "--cached", "--check")
-    git(root, "-c", "user.name=MGIP Agent", "-c", "user.email=agent@localhost",
+    git(root, "-c", "user.name=OpticksAgent", "-c", "user.email=agent@localhost",
         "commit", "--no-gpg-sign", "-m", task["id"])
     return git(root, "rev-parse", "HEAD")
 

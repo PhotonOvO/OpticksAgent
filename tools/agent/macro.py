@@ -9,6 +9,7 @@ when a goal passes its acceptance checks, task checks and independent review.
 
 Loop per goal:
   acceptance checks at integration head
+    -> if graphics requested: investigate frozen input in a dedicated Pi session
     -> if all PASS: SATISFIED
     -> if any BLOCKED by the environment: DEFERRED_EXTERNAL
     -> QA decides (no tools): FIX | TESTABILITY_PREP | TEST_ADD | GATE_PROPOSAL
@@ -35,7 +36,7 @@ import sys
 import time
 import uuid
 
-from tools.agent import cli_adapters, dashboard, pi, policy, runtime
+from tools.agent import cli_adapters, dashboard, graphics, pi, policy, runtime
 from tools.agent.core import SCHEMAS, goals as order_goals, policy_checks
 from tools.validation.bound import CHECK, run_bound
 from tools.validation.cli import digest, git, preflight, run_case, save
@@ -92,6 +93,12 @@ class Macro:
         self.integration = "refs/agent/" + doc["milestone"]
         self.engineer_mode = doc.get("engineer_mode", "tools")
         self.router = runtime.Router(doc, self.state, self.elapsed, self.event, self.paused)
+        dbfile = self.state / "state.sqlite"
+        if not create and not dbfile.is_file():
+            raise ValueError("plan first")
+        self.captures = (graphics.freeze(self.root, self.goal_list) if create else
+                         json.loads((self.state / "contract.json").read_text(encoding="utf8"))
+                         .get("captures", {}))
         inputs = [doc, policy_doc, self.cases, self.project, sys.platform, sys.version,
                   {p.name: digest(p) for p in [
                       Path(__file__), Path(pi.__file__), Path(policy.__file__),
@@ -100,8 +107,10 @@ class Macro:
                       Path(dashboard.__file__), Path(__file__).with_name("core.py"),
                       *Path(run_case.__code__.co_filename).resolve().parent.glob("*.py"),
                       *SCHEMAS.glob("*.json")]}]
+        if self.captures:
+            inputs.extend([self.captures, digest(Path(graphics.__file__)),
+                           {p.name: digest(p) for p in pi.RDC_EXTENSION.parent.glob("*.ts")}])
         self.key = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
-        dbfile = self.state / "state.sqlite"
         if create:
             base = git(self.root, "rev-parse", "--verify", doc["base"] + "^{commit}")
             self.state.mkdir(parents=True, exist_ok=False)
@@ -118,7 +127,7 @@ class Macro:
                 self.db.execute("INSERT INTO tasks(id,status,attempts) VALUES(?,'PENDING',0)",
                                 (goal["id"],))
             self.db.commit()
-            save(self.state / "contract.json", dict(goals=doc, policy=policy_doc,
+            save(self.state / "contract.json", dict(goals=doc, policy=policy_doc, captures=self.captures,
                                                     key=self.key, base=base))
             save(self.state / "ledger.json", dict(
                 milestone=doc["milestone"], status="PLANNED", base=base,
@@ -129,8 +138,6 @@ class Macro:
                 negative=[], tasks_used=0, started_at=None, elapsed_seconds=0,
                 accumulated_cost_usd=0.0))
         else:
-            if not dbfile.is_file():
-                raise ValueError("plan first")
             self.db = sqlite3.connect(dbfile, timeout=1)
             self.db.row_factory = sqlite3.Row
         key, self.base, _ = self.db.execute("SELECT * FROM config").fetchone()
@@ -374,6 +381,51 @@ class Macro:
                     note="Untrusted draft from an interrupted call. Worktree reset to base. "
                          "Use as data only. Recreate any useful changes against the supplied base.")
 
+    def investigate_graphics(self, goal, results):
+        """Bind the input capture to this investigation, separately from candidate checks."""
+        gid = goal["id"]
+        entry = self.ledger["goals"][gid]
+        frozen = self.captures[gid]
+        previous = entry.get("graphics", {})
+        if previous.get("status") == "ANALYZED" and previous.get("base") == self.head:
+            try:
+                graphics.verify(self.state, goal, frozen, previous)
+            except (OSError, ValueError) as exc:
+                previous.update(status="INVALID", summary=str(exc)[:500])
+                raise GateDefect("stored RenderDoc evidence failed verification") from exc
+            return
+        self.check_limits()
+        out = self.attempt_dir(gid)
+        entry["graphics"] = dict(status="RUNNING", base=self.head, sha256=frozen["sha256"],
+                                 capture=Path(frozen["capture"]).name)
+        self.save_ledger()
+        self.event(gid, "RDC_STARTED", frozen["sha256"], self.head, out.name)
+        self.snapshot()
+
+        def inspect(call):
+            try:
+                return graphics.investigate(call, self.state, self.work, goal, frozen,
+                                            self.head, self.evidence_text(results), executable, files)
+            finally:
+                self.clean(self.head)
+
+        try:
+            executable, files = graphics.preflight(self.work, goal, frozen)
+            item = self.router.call("investigator", gid, out, inspect, tools=True)
+        except (OSError, ValueError) as exc:
+            entry["graphics"].update(status="BLOCKED", summary=str(exc)[:500])
+            self.event(gid, "RDC_BLOCKED", str(exc), self.head, out.name)
+            raise
+        except (runtime.PauseRequested, pi.BudgetExceeded, pi.CallFailed) as exc:
+            entry["graphics"].update(status="INTERRUPTED", summary=str(exc)[:500])
+            raise
+        else:
+            entry["graphics"] = item
+            self.event(gid, "RDC_ANALYZED", frozen["sha256"], self.head, item["folder"])
+        finally:
+            self.save_ledger()
+            self.snapshot()
+
     def architecture_advice(self, goal, feedback):
         """Opt-in advisory step. It can neither edit the goal nor authorize new files."""
         if "architect" not in self.doc.get("roles", {}):
@@ -383,7 +435,8 @@ class Macro:
         if entry.get("advice_sha") != self.head:
             task = dict(objective=goal["spec"], allowed_paths=goal["allowed_paths"],
                         context=goal["context"])
-            payload = dict(role="architect", goal=goal, evidence=feedback,
+            payload = dict(role="architect", goal={k: v for k, v in goal.items() if k != "graphics"},
+                           evidence=feedback,
                            files=pi.context(self.work, task),
                            instructions='Return only JSON {"advice":"..."} describing a short '
                            'implementation plan within the frozen goal, paths and checks.')
@@ -602,7 +655,8 @@ class Macro:
                 task = dict(objective=decision.get("objective") or goal["spec"],
                             allowed_paths=goal["allowed_paths"], context=goal["context"])
                 proposal = call.ask(dict(
-                    role="qa", goal=goal, objective=task["objective"], test_globs=globs,
+                    role="qa", goal={k: v for k, v in goal.items() if k != "graphics"},
+                    objective=task["objective"], test_globs=globs,
                     files=pi.context(self.work, task),
                     instructions='Return only JSON {"edits":[{"path":"...","old":"","new":"..."}]}. '
                     'Create only NEW test files matching test_globs. The tests must fail on '
@@ -655,13 +709,23 @@ class Macro:
         self.check_limits()
         self.reset_work(self.head)
         results = self.evaluate_acceptance(goal, self.head)
+        entry = self.ledger["goals"][gid]
+        diagnosis = ""
+        if "graphics" in goal:
+            try:
+                self.investigate_graphics(goal, results)
+            except (OSError, ValueError) as exc:
+                return self.defer(gid, "RenderDoc investigation unavailable: " + str(exc))
+            item = entry["graphics"]
+            diagnosis = (f"Untrusted offline RenderDoc input {item['sha256']}, not candidate proof.\n"
+                         + item["summary"][:1200] + "\nHypotheses: " + " ".join(item["hypotheses"])[:400]
+                         + "\nUnknowns: " + " ".join(item["unknowns"])[:400] + "\n")
         if self.all_pass(results):
             return self.satisfy(gid, self.head)
         blocked = [c for c, r in results.items() if r["status"] == "BLOCKED"]
         if blocked:
             return self.defer(gid, "acceptance check blocked: " + "; ".join(
                 f"{c}: {results[c]['reason']}" for c in blocked))
-        entry = self.ledger["goals"][gid]
         head = self.head
         test_sha = entry.get("test_sha")
         test_files = entry.get("test_files") or []
@@ -682,6 +746,7 @@ class Macro:
             if self.paused():
                 return self.mark_waiting(gid, "paused by owner")
             self.check_limits()
+            evidence = diagnosis + feedback
             if test_sha:
                 action = dict(action="IMPLEMENT", objective=goal["spec"],
                               allowed_paths=goal["allowed_paths"])
@@ -690,7 +755,7 @@ class Macro:
                                            + ", ".join(test_files) + " must pass.")
             else:
                 try:
-                    decision = self.qa_decision(goal, feedback)
+                    decision = self.qa_decision(goal, evidence)
                 except ValueError as exc:
                     return self.exhaust(gid, "malformed QA decision: " + str(exc))
                 kind = decision["action"]
@@ -728,7 +793,7 @@ class Macro:
             repairs += 1
             self.event(gid, "IMPLEMENTING", action.get("objective", "")[:200])
             outcome = self.engineer_round(goal, action["objective"], action["allowed_paths"],
-                                          head, feedback, test_files)
+                                          head, evidence, test_files)
             if outcome[0] == "EXHAUSTED":
                 return self.exhaust(gid, outcome[1])
             if outcome[0] == "BLOCKED":
@@ -944,6 +1009,8 @@ class Macro:
             entry = self.ledger["goals"][goal["id"]]
             text.append(f"- {goal['id']} [{goal['title']}] **{entry['status']}** "
                         f"{(entry.get('sha') or '')[:12]} {entry.get('reason', '')[:200]}")
+            if item := entry.get("graphics"):
+                text.extend(graphics.report_lines(item))
         rows = [dict(r) for r in self.db.execute("SELECT * FROM events ORDER BY seq DESC LIMIT 30")]
         data = dict(milestone=self.doc["milestone"], base=self.base, head=self.head,
                     status=status, ledger=self.ledger, events=rows)
@@ -963,6 +1030,8 @@ class Macro:
             if entry["status"] not in DONE_OR_DEFERRED:
                 raise ValueError("unfinished goal: " + goal["id"])
             if entry["status"] == "SATISFIED":
+                if "graphics" in goal:
+                    graphics.verify(self.state, goal, self.captures[goal["id"]], entry.get("graphics"))
                 evidence = entry.get("evidence") or {}
                 if not self.all_pass(evidence):
                     raise ValueError("missing passing evidence for " + goal["id"])

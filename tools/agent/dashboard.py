@@ -7,7 +7,7 @@ beyond what already exists:
   <state>/state.sqlite + ledger.json      macro-loop goal state
   <state>/*-attempt-*/*-call-*/runtime.json  per-call routing and status
   <state>/**/*.session.jsonl              native or normalized role sessions
-  <state>/**/policy-audit.jsonl           mgip_policy write decisions
+  <state>/**/policy-audit.jsonl           opticks_agent_policy write decisions
   <state>/**/<check>/result.json          deterministic gate results
 
 Usage:
@@ -208,11 +208,14 @@ def collect(state):
     ledger = _load_json(state / "ledger.json", {}) or {}
     contract = _load_json(state / "contract.json", {}) or {}
     goals_doc = contract.get("goals") or {}
+    ledger_goals = ledger.get("goals")
+    ledger_goals = ledger_goals if isinstance(ledger_goals, dict) else {}
     sql = _sqlite_state(state)
     goals = []
     for goal in goals_doc.get("goals", []):
         gid = goal.get("id")
-        entry = (ledger.get("goals") or {}).get(gid, {})
+        entry = ledger_goals.get(gid)
+        entry = entry if isinstance(entry, dict) else {}
         goals.append(dict(id=gid, title=goal.get("title", ""), spec=goal.get("spec", ""),
                           status=entry.get("status", "PENDING"),
                           reason=entry.get("reason", ""),
@@ -226,6 +229,17 @@ def collect(state):
                 continue
             goals.append(dict(id=row["id"], title="", spec="", status=row["status"],
                               reason=row["reason"] or "", evidence={}))
+    by_id = {goal["id"]: goal for goal in goals}
+    for gid, entry in ledger_goals.items():
+        graphics = entry.get("graphics") if isinstance(entry, dict) else None
+        if gid == "@milestone" or not isinstance(graphics, dict) or not graphics:
+            continue
+        goal = by_id.get(gid)
+        if goal is None:  # A ledger snapshot can predate the contract or SQL projection.
+            goal = dict(id=gid, title="", spec="", status=entry.get("status", "PENDING"),
+                        reason=entry.get("reason") or "", evidence={})
+            goals.append(goal)
+        goal["graphics"] = graphics
     budget = goals_doc.get("budget") or {}
     agents = _sessions(state)
     unknown_cost_calls = sum(a.get("cost_known") is False and not a["active"] for a in agents)
@@ -272,6 +286,11 @@ th{color:#8b949e;font-weight:600}
 .agents{display:grid;grid-template-columns:repeat(auto-fill,minmax(380px,1fr));gap:12px;padding:0 24px}
 .card{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:12px;overflow-wrap:anywhere}
 .card h3{margin:0 0 6px;font-size:14px}
+.rdc{margin:0 24px 12px;font-size:13px}
+.rdc p{margin:8px 0;white-space:pre-wrap}
+.rdc table{margin:6px 0 0;width:100%;table-layout:fixed}
+.rdc th:first-child{width:19%}.rdc th:nth-child(2){width:23%}
+.rdc ul{margin-bottom:8px}
 .muted{color:#8b949e;font-size:12px}
 ul{margin:6px 0 0 18px;padding:0;font-size:12px}
 code{background:#21262d;padding:1px 4px;border-radius:3px;font-size:12px}
@@ -295,6 +314,56 @@ def _goal_rows(goals):
         rows.append("<tr><td colspan='6' class='muted'>no goals recorded</td></tr>")
     return ("<table><tr><th>Goal</th><th>Status</th><th>Title</th>"
             "<th>Evidence</th><th>Test</th><th>Reason</th></tr>" + "".join(rows) + "</table>")
+
+
+def _short_hash(value):
+    digest = str(value or "")
+    return f"<code title='{_e(digest)}'>{_e(digest[:12]) or '—'}</code>"
+
+
+def _graphics_evidence(items):
+    """Display ledger references as text. Never read or serve the named artifacts."""
+    rows = []
+    items = items if isinstance(items, list) else []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        params = item.get("params")
+        params = params if isinstance(params, dict) else {}
+        fields = [f"EID {_e(params['eid'])}"] if "eid" in params else []
+        fields.extend(f"{_e(k)}={_e(v)}" for k, v in params.items() if k not in ("eid", "op"))
+        rows.append(
+            f"<tr><td><code>{_e(item.get('id'))}</code> {_e(item.get('op'))}</td>"
+            f"<td>{' · '.join(fields) or '—'}</td>"
+            f"<td><code>{_e(item.get('file'))}</code> {_short_hash(item.get('sha256'))}</td></tr>")
+    if not rows:
+        return "<p class='muted'>No replay evidence recorded</p>"
+    return ("<table><tr><th>Evidence</th><th>Event / parameters</th>"
+            "<th>Artifact in state directory · SHA-256</th></tr>" + "".join(rows) + "</table>")
+
+
+def _graphics_cards(goals):
+    cards = []
+    for goal in goals:
+        info = goal.get("graphics")
+        if not isinstance(info, dict) or not info:
+            continue
+        status = _e(info.get("status") or "UNKNOWN")
+        notes = []
+        if info.get("summary"):
+            notes.append(f"<p><strong>Investigator assessment</strong> · {_e(info['summary'])}</p>")
+        for key, title in (("hypotheses", "Hypotheses"), ("unknowns", "Open questions")):
+            values = info.get(key)
+            if isinstance(values, list) and values:
+                bullets = "".join(f"<li>{_e(v)}</li>" for v in values)
+                notes.append(f"<strong>{title}</strong><ul>{bullets}</ul>")
+        cards.append(
+            f"<article class='card rdc'><h3>{_e(goal['id'])} · {_e(info.get('capture'))} "
+            f"<span class='st {status}'>{status}</span></h3>"
+            f"<div class='muted'>Capture SHA-256 {_short_hash(info.get('sha256'))} · "
+            f"Base {_short_hash(info.get('base'))}</div>"
+            f"{''.join(notes)}{_graphics_evidence(info.get('evidence'))}</article>")
+    return "<h2>RenderDoc investigations</h2>" + "".join(cards) if cards else ""
 
 
 def _agent_cards(agents):
@@ -385,10 +454,10 @@ def render_html(data, live=False, interval=REFRESH_DEFAULT):
                    if budget else "")
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">{refresh}
-<title>MGIP progress · {_e(data.get('milestone'))}</title><style>{CSS}</style></head>
+<title>OpticksAgent progress · {_e(data.get('milestone'))}</title><style>{CSS}</style></head>
 <body>
 <header>
-<h1>{_e(data.get('milestone'))} <span class="st {_e(data.get('status'))}">{_e(data.get('status'))}</span></h1>
+<h1>OpticksAgent · {_e(data.get('milestone'))} <span class="st {_e(data.get('status'))}">{_e(data.get('status'))}</span></h1>
 <div class="badges">
 <span>head <code>{_e((data.get('integration_head') or '')[:12])}</code></span>
 <span>base <code>{_e((data.get('base') or '')[:12])}</code></span>
@@ -401,6 +470,7 @@ def render_html(data, live=False, interval=REFRESH_DEFAULT):
 </header>
 <main>
 <h2>Goals</h2>{_goal_rows(data.get('goals', []))}
+{_graphics_cards(data.get('goals', []))}
 <h2>Agents</h2>{_agent_cards(data.get('agents', []))}
 <h2>Gate results</h2>{_gate_rows(data.get('gates', []))}
 <h2>Events</h2>{_event_rows(data.get('events', []))}

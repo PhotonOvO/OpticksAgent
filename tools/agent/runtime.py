@@ -185,7 +185,7 @@ class PauseRequested(RuntimeError):
 
 
 def main():
-    """Show resolved role routes without importing the MGIP validation runner."""
+    """Show resolved role routes without importing the target project's validation runner."""
     from tools.agent import core
     parser = argparse.ArgumentParser(description="Show CLI routes without executing models")
     parser.add_argument("--goals", required=True, type=Path)

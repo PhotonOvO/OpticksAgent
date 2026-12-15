@@ -1,6 +1,6 @@
 """Process-outside four-domain final check on the real git diff.
 
-The mgip_policy extension blocks a bad tool call inside the sub-Pi process, but
+The opticks_agent_policy extension blocks a bad tool call inside the sub-Pi process, but
 an extension cannot prove what a run actually changed: a process could be killed
 mid-edit, a file could be replaced through a path the hook never saw, or the
 model could never call a tool at all. The controller therefore re-validates the
@@ -165,6 +165,6 @@ def commit_changes(root, paths, message):
         raise ValueError("policy: nothing to commit")
     git(root, "add", "--", *paths)
     git(root, "diff", "--cached", "--check")
-    git(root, "-c", "user.name=MGIP Agent", "-c", "user.email=agent@localhost",
+    git(root, "-c", "user.name=OpticksAgent", "-c", "user.email=agent@localhost",
         "commit", "--no-gpg-sign", "-m", message)
     return git(root, "rev-parse", "HEAD")

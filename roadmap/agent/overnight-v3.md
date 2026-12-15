@@ -1,4 +1,4 @@
-# Opticks Agent V3 提案 · 夜间批量研发任务
+# OpticksAgent V3 提案 · 夜间批量研发任务
 
 **目标**　晚上交给系统一份已授权的研发目标清单。第二天只看一份报告，就能知道哪一个提交通过了哪些验收，哪些目标需要处理，以及下一晚从哪里继续。
 
@@ -10,18 +10,18 @@ V2 已能校验冻结清单、按依赖与优先级选择 Goal、限定角色写
 
 | 优先级 | 代码路径 | 到早上可能看到的结果 |
 | --- | --- | --- |
-| P0 | [README 的 G101](../../README.md#41-写一个-goalsjson) 使用聚合检查。[advance_goal](../../tools/agent/macro.py#L577) 见绿直接满足。[镜像中的基线用例](../../tests/agent_cases/test_repo_baseline.py#L14) 只查仓库规则文档 | 如果套件全绿却没有 resize 用例，目标无需经过 QA 就显示完成 |
+| P0 | [README 的 G101](../../README.md#41-写一个-goalsjson) 使用聚合检查。[advance_goal](../../tools/agent/macro.py#L577) 见绿直接满足。[仓库中的基线用例](../../tests/agent_cases/test_repo_baseline.py#L14) 只查仓库规则文档 | 如果套件全绿却没有 resize 用例，目标无需经过 QA 就显示完成 |
 | P0 | [do_test_add](../../tools/agent/macro.py#L551) 接受整套检查的非超时失败。[任务检查](../../tools/agent/macro.py#L248) 和 [最终检查](../../tools/agent/macro.py#L753) 依赖清单配置 | 旧失败或导入错误可能被当作新测试的红灯。清单漏配时，锁定的测试可能没有再次执行 |
 | P0 | [QA 声称已满足](../../tools/agent/macro.py#L625) 会留下 PENDING。[调度循环](../../tools/agent/macro.py#L820) 暂时跳过它，[finalize](../../tools/agent/macro.py#L743) 没使用算出的 settled 集合 | 若仅有这一项、尚未达到无进展上限且最终检查为空或全绿，run 可返回 0，随后 verify 却拒绝它 |
 | P0 | [verify](../../tools/agent/macro.py#L874) 遍历 ledger 里现存的证据，只检查 PASS 字段。状态仓缺失时跳过 ref 检查 | 检查集合不完整、证据来自另一个 SHA、缺少审查或 Tier 2 结果，均可能漏检 |
 | P0 | [retry](../../tools/agent/macro.py#L358) 重用调用闭包，[Pi 日志](../../tools/agent/pi.py#L138) 以 `xb` 创建 | 首次调用创建日志后超时或异常退出，第二次打开同名日志会失败。异常可能绕过正常报告生成 |
 | P0 | [推进集成分支](../../tools/agent/macro.py#L700) 分别写 Git、JSON 和 SQLite。[暂停命令](../../tools/agent/macro.py#L913) 也写整份 ledger | 断电后 ref 已变但状态未提交。并发暂停可能覆盖最新进度。[run](../../tools/agent/macro.py#L794) 启动还会清除暂停标志 |
 | P0 | [进程退出后核算](../../tools/agent/pi.py#L333) 才判断轮数和费用，宏循环[调用工具角色](../../tools/agent/macro.py#L464) 时没有传单次费用限制。[BudgetExceeded](../../tools/agent/pi.py#L30) 属于 retry 捕获的 RuntimeError | 快到截止时间仍可能启动一小时的工作，超预算还会被当成瞬态失败。会话文件缺失时费用显示为零 |
-| P0 | [Tier 0 测试入口](../../tools/agent/macro.py#L317) 可运行 QA 新增的 Python 代码，[执行器](../../tools/agent/mgip_policy/index.ts#L211) 没有指定独立环境 | Git 差异复核只能检查工作树，无法约束测试进程对宿主环境、状态目录或凭据的访问 |
+| P0 | [Tier 0 测试入口](../../tools/agent/macro.py#L317) 可运行 QA 新增的 Python 代码，[执行器](../../tools/agent/opticks_agent_policy/index.ts) 没有指定独立环境 | Git 差异复核只能检查工作树，无法约束测试进程对宿主环境、状态目录或凭据的访问 |
 | P1 | [终态列表](../../tools/agent/macro.py#L43) 和 [依赖处理](../../tools/agent/macro.py#L728) 固定了外部挂起及下游跳过 | GPU 恢复后 resume 仍不会重新选择这些目标。单个目标 EXHAUSTED 会在最终阶段提前返回，其他已完成目标缺少最终复验 |
 | P1 | [面板](../../tools/agent/dashboard.py#L91) 依据会话文件修改时间推测活跃状态，并递归扫描整个状态目录 | 正常长编译和失联很难区分，大型构建目录也会拖慢刷新 |
 
-**运行边界**　此仓库只保存 V2 镜像。[macro.py](../../tools/agent/macro.py#L40) 等模块导入的 `tools/validation/` 和默认策略 `validation/policies/windows.json` 都需要从 MGIP 补齐。现有 [macro 测试](../../tests/agent/test_macro.py#L96) 通过替身覆盖部分正常与异常流程。真实模型、Windows 进程回收、GPU 执行和断电恢复仍需在目标环境验证。
+**运行边界**　目标项目需要提供 [macro.py](../../tools/agent/macro.py) 等模块导入的 `tools/validation/` 和检查策略（默认路径 `validation/policies/windows.json`）。现有 [macro 测试](../../tests/agent/test_macro.py#L96) 通过替身覆盖部分正常与异常流程。真实模型、Windows 进程回收、GPU 执行和断电恢复仍需在目标环境验证。
 
 ## 2. 晚上交付一批目标
 
@@ -49,7 +49,7 @@ flowchart TD
 
 ### 例子 · G101 如何证明交换链确实重建
 
-以下是提议增加的字段片段，检查名与字段均为示例。V2 schema 拒绝未知字段，实施时需同步扩展 schema、`core.goals()` 和 MGIP 的检查结果格式。
+以下是提议增加的字段片段，检查名与字段均为示例。V2 schema 拒绝未知字段，实施时需同步扩展 schema、`core.goals()` 和目标项目的检查结果格式。
 
 ```json
 {
@@ -190,7 +190,7 @@ Pi 运行中增量读取角色会话的轮数与用量，到限请求中止并�
 
 | 阶段 | 最小交付 | 验收场景 |
 | --- | --- | --- |
-| 1 · 让判定可信 | 对接 MGIP 验证模块和策略，补运行预检。修改 `macro.py`、`core.py` 与目标 schema，提取证据核验逻辑 | 聚合全绿但缺目标用例、旧测试失败、导入错误、单个 PENDING 被跳过、替换结果文件或删除 Tier 2 证据，均不能交付 |
+| 1 · 让判定可信 | 对接目标项目的验证模块和策略，补运行预检。修改 `macro.py`、`core.py` 与目标 schema，提取证据核验逻辑 | 聚合全绿但缺目标用例、旧测试失败、导入错误、单个 PENDING 被跳过、替换结果文件或删除 Tier 2 证据，均不能交付 |
 | 2 · 让失败可控 | 在 `pi.py` 与策略扩展中实现独立调用目录、错误分类、运行中预算、执行隔离和进程回收 | 第一次超时后第二次成功，原始日志仍在。费用上限为零、计费未知或预算耗尽时不继续付费。构建测试无法改写正式证据 |
 | 3 · 让一批任务能续跑 | 把状态事务和晋升记录提取到 `store.py`，新增 `supervisor.py`，保留 Macro 对单目标的编排 | 在更新 ref 前后分别中断，重启后每个目标只晋升一次。重复启动只允许一名写入者。暂停后重启仍暂停。环境恢复后可唤醒下游 |
 | 4 · 交付晨报 | 扩展 report 与 Dashboard，增加最终复验、兜底报告和下一批建议清单 | 同批包含基线已满足、成功改动、临时资源阻塞、需 Owner 决定、依赖阻塞。目标总数与各类结论相加一致，报告无需查会话就能定位证据 |

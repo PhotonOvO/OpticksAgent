@@ -126,6 +126,11 @@ def validate_goal_config(doc):
         primary = {"runtime": config["runtime"], "model": config["model"]}
         if primary in config.get("fallback", []):
             raise ValueError(f"$.roles.{name}.fallback: duplicate primary runtime and model")
+    if any("graphics" in goal for goal in doc["goals"]):
+        investigator = roles.get("investigator", {"runtime": "pi"})
+        if any(route["runtime"] != "pi" for route in
+               [investigator, *investigator.get("fallback", [])]):
+            raise ValueError("graphics requires Pi for investigator and all its fallbacks")
 
 
 def goals(doc, checks):

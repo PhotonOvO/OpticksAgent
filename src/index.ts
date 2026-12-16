@@ -6,3 +6,4 @@ export * from "./controller.js";
 export * from "./runtime/codex.js";
 export * from "./runtime/pi.js";
 export * from "./runtime/live.js";
+export * from "./dashboard.js";

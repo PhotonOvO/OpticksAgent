@@ -20,6 +20,7 @@
     "dist",
     "docs",
     "examples",
+    "assets",
     "README.md"
   ],
   "scripts": {

@@ -43,6 +43,17 @@ node dist/cli.js export --state "$RUN" > result.patch
 
 在源项目根目录用 `git apply --check /绝对路径/result.patch` 检查可应用性。导出只允许已通过所有阶段且证据完整的运行。程序不会自动覆盖当前分支，也不会推送。
 
+## 只读进度看板
+
+`dashboard` 子命令随 CLI 分发，直接只读状态目录的 `run.sqlite` 与 `objects/`，不写 state，也不需要 Python 或额外服务。页面资产（`endfield.css` 与 `Saira.ttf`）位于包内 `assets/dashboard/`，字体许可见 `Saira-OFL.txt`。
+
+```bash
+node dist/cli.js dashboard --state "$RUN" --port 8768 --host 0.0.0.0 --interval 2
+node dist/cli.js dashboard --state "$RUN" --once panel.html
+```
+
+页面每 2 秒只替换 `[data-live]` 区块，保留展开状态、滚动位置与文字选区，可暂停刷新和切换深浅主题；页面隐藏时不请求。`--once` 导出内联字体的单文件离线快照。用 `--token`（或 `OPTICKS_DASH_TOKEN`）可要求 `?t=<token>` 或 HttpOnly cookie，默认仅按给定 `--host` 暴露，局域网共享时请自行限制访问。面板展示任务进度、当前动态、下一步、设计决策、自动检查、事件时间线、经验，以及按模型聚合的 token 用量与费用估算（`gpt-6.3-astra` 按 API 标准价估算，`gemini/gemini-4-neon` 按价目表，`deepseek/*` 仅统计用量）。
+
 ## 准备真实运行
 
 **先评估执行权限。** Git 副本保护原工作树，无法隔离宿主系统。验收命令和测试加载的候选代码具有宿主用户的权限。请在低权限、无敏感凭据的隔离环境运行受信任的项目和检查。只向模型开放允许外发的代码。状态目录含明文源码、模型输入输出、测试日志和仓库副本，避免同步到公共空间。

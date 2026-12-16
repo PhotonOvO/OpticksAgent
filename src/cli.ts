@@ -48,11 +48,16 @@ async function main() {
       model: str,
       live: { type: "boolean" },
       watch: { type: "boolean" },
+      port: str,
+      host: str,
+      interval: str,
+      token: str,
+      once: str,
     },
   });
   if (!cmd || cmd === "help")
     return console.log(
-      "opticks-agent research --live --input brief.md --model provider/model\nplan | doctor --repo DIR --plan plan.json\nrun --repo DIR --plan plan.json --state DIR --approve HASH [--watch]\nstatus | verify | events | decisions | lessons | pause | resume | export --state DIR\nextend --state DIR --plan updated.json --approve HASH\nimpact | revoke | retry --state DIR --id ID [--reason TEXT]",
+      "opticks-agent research --live --input brief.md --model provider/model\nplan | doctor --repo DIR --plan plan.json\nrun --repo DIR --plan plan.json --state DIR --approve HASH [--watch]\nstatus | verify | events | decisions | lessons | pause | resume | export --state DIR\nextend --state DIR --plan updated.json --approve HASH\nimpact | revoke | retry --state DIR --id ID [--reason TEXT]\ndashboard --state DIR [--port 8768] [--host 0.0.0.0] [--interval 2] [--token T] [--once OUT.html]",
     );
   if (cmd === "research") {
     ensure(
@@ -125,6 +130,27 @@ async function main() {
       if (s.status !== "COMPLETE") process.exitCode = 2;
       return;
     }
+  }
+  if (cmd === "dashboard") {
+    const { runDashboard } = await import("./dashboard.js");
+    const port = a.port !== undefined ? Number(a.port) : undefined;
+    const interval = a.interval !== undefined ? Number(a.interval) : undefined;
+    ensure(
+      port === undefined || (Number.isFinite(port) && port >= 0),
+      "Invalid --port",
+    );
+    ensure(
+      interval === undefined || (Number.isFinite(interval) && interval > 0),
+      "Invalid --interval",
+    );
+    await runDashboard(dir, {
+      port,
+      host: a.host,
+      interval,
+      token: a.token ?? process.env.OPTICKS_DASH_TOKEN,
+      once: a.once,
+    });
+    return;
   }
   const j = new Journal(
     dir,

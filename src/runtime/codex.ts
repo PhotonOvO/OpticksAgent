@@ -34,25 +34,28 @@ export function parseStream(output: string): Reply {
     } catch (err) {
       throw operational("format", "Invalid Codex JSONL: " + String(err));
     }
-    ensure(!ended, "Events after turn completion");
+    if (ended) throw operational("format", "Events after turn completion");
     switch (e?.type) {
       case "thread.started":
         break;
       case "turn.started":
-        ensure(!started, "Unexpected second turn");
+        if (started) throw operational("format", "Unexpected second turn");
         started = true;
         break;
       case "item.started":
       case "item.completed": {
-        ensure(
-          started && allowedItems.has(e.item?.type),
-          "Unexpected Codex tool event",
-        );
-        if (e.type === "item.completed" && e.item.type === "agent_message") {
-          ensure(
-            result === undefined && typeof e.item.text === "string",
-            "Ambiguous Codex result",
-          );
+        if (!started || !allowedItems.has(e.item?.type))
+          throw operational("format", "Unexpected Codex tool event");
+        // Codex emits a commentary agent_message before exploring; only the
+        // final answer carries the structured result.
+        const phase = e.item?.phase;
+        if (
+          e.type === "item.completed" &&
+          e.item.type === "agent_message" &&
+          (phase === undefined || phase === "final_answer")
+        ) {
+          if (result !== undefined || typeof e.item.text !== "string")
+            throw operational("format", "Ambiguous Codex result");
           result = e.item.text;
         }
         break;
@@ -68,7 +71,8 @@ export function parseStream(output: string): Reply {
         );
     }
   }
-  ensure(ended && result, "Incomplete Codex turn");
+  if (!ended || !result)
+    throw operational("format", "Incomplete Codex turn");
   let data: unknown;
   try {
     data = JSON.parse(result);
@@ -148,16 +152,31 @@ export class CodexRuntime implements Runtime {
         });
         p.on("error", (e) => reject(operational("transport", e.message)));
         p.stdin.on("error", (e) => reject(operational("transport", e.message)));
-        p.on("close", (code, signal) =>
-          code === 0 && !overflow
-            ? resolve(out)
-            : reject(
-                operational(
-                  signal ? "timeout" : "transport",
-                  "Codex failed " + String(signal ?? code) + " " + err,
-                ),
-              ),
-        );
+        p.on("close", (code, signal) => {
+          if (code === 0 && !overflow) return resolve(out);
+          // Codex reports turn failures (usage limit, auth, sandbox denial) only
+          // inside the JSONL stream; keep that message in the fault text.
+          let detail = "";
+          for (const line of out.split(/\r?\n/)) {
+            try {
+              const e = JSON.parse(line);
+              if (e?.type === "error" && typeof e.message === "string")
+                detail = e.message;
+            } catch {
+              /* ignore non-JSON output */
+            }
+          }
+          reject(
+            operational(
+              signal ? "timeout" : "transport",
+              "Codex failed " +
+                String(signal ?? code) +
+                " " +
+                (detail || err) +
+                (detail ? " | " + err.slice(-600) : ""),
+            ),
+          );
+        });
         p.stdin.end(
           JSON.stringify({
             instructions:

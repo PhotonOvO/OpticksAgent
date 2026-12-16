@@ -214,6 +214,25 @@ export function clean(root: string, sha: string) {
     "Checks changed workspace or HEAD",
   );
 }
+// Commit messages follow the host repository's convention: a conventional
+// commit subject plus an optional body. Task, decision and phase identifiers
+// stay in the controller state and never reach the hosted history.
+export function commitMessage(t: Task) {
+  if (t.commit) {
+    const lines = t.commit.split(/\r?\n/);
+    return {
+      subject: lines[0]!.trim().slice(0, 120),
+      body: lines.slice(1).join("\n").trim(),
+    };
+  }
+  const cleaned = t.title
+    .replace(/^\s*[A-Za-z]{1,4}-?\d+\s*[:：]?\s*/, "")
+    .replace(/\s*\[[A-Za-z]{0,3}\d*\]\s*$/, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 96);
+  return { subject: "feat: " + cleaned, body: "" };
+}
 // Host-side final gate: every modified, created or deleted path must pass the
 // same write boundary enforced by the Pi extension.
 export function commitWorkspace(
@@ -221,7 +240,7 @@ export function commitWorkspace(
   base: string,
   t: Task,
   grant: WriteGrant,
-  decision?: string,
+  _decision?: string,
   edit?: Edit,
 ) {
   ensure(git(root, "rev-parse", "HEAD") === base, "Worktree moved");
@@ -256,21 +275,20 @@ export function commitWorkspace(
     checkedPath(root, name);
   }
   git(root, "diff", "--cached", "--check");
+  const message = commitMessage(t);
   git(
     root,
     "-c",
-    "user.name=OpticksAgent",
+    "user.name=" + (process.env.OPTICKS_GIT_NAME ?? "PhotonOvO"),
     "-c",
-    "user.email=agent@localhost",
+    "user.email=" + (process.env.OPTICKS_GIT_EMAIL ?? "photonovo@users.noreply.github.com"),
     "-c",
     "commit.gpgsign=false",
     "commit",
     "--quiet",
     "-m",
-    t.id +
-      " " +
-      t.title.slice(0, 120) +
-      (decision ? " [" + decision + "]" : ""),
+    message.subject,
+    ...(message.body ? ["-m", message.body] : []),
   );
   const sha = git(root, "rev-parse", "HEAD");
   ensure(git(root, "rev-parse", sha + "^") === base, "Bad candidate parent");

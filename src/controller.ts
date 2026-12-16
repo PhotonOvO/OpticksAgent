@@ -456,23 +456,41 @@ export class Controller {
         );
         clean(root, base);
         if (advice.action === "evidence") {
-          ensure(
-            d.rounds < 2 &&
+          // An out-of-whitelist evidence request is a malformed model reply, not
+          // an engineering failure of the task.
+          if (
+            !(
+              d.rounds < 2 &&
               advice.sources.length &&
               advice.sources.every(
                 (x) => t.additionalSources.includes(x) && !d!.extra.includes(x),
-              ),
-            "Invalid or excessive evidence request",
+              )
+            )
+          )
+            throw operational("format", "Invalid or excessive evidence request");
+          // Requested evidence must fit beside the context that already ships
+          // with every request; an oversized request is a model fault, not an
+          // engineering failure of the task.
+          const used = Buffer.byteLength(
+            JSON.stringify(
+              sources(root, [...t.files, ...t.context, ...d.extra], s.plan.limits.maxContextBytes),
+            ),
           );
-          const extra = sources(
-            root,
-            advice.sources,
-            s.plan.limits.maxContextBytes,
-          );
-          ensure(
-            extra.every((x) => !x.missing),
-            "Requested evidence missing",
-          );
+          let extra;
+          try {
+            extra = sources(
+              root,
+              advice.sources,
+              Math.max(0, s.plan.limits.maxContextBytes - used),
+            );
+          } catch (e) {
+            throw operational(
+              "format",
+              "Evidence request exceeds the context budget: " + message(e),
+            );
+          }
+          if (!extra.every((x) => !x.missing))
+            throw operational("format", "Requested evidence missing");
           d.rounds++;
           d.extra.push(...advice.sources);
           d.advice = advice;
@@ -606,6 +624,10 @@ export class Controller {
     ws.advance(tx.base, tx.next);
     state.status = "DONE";
     state.commit = s.head = tx.next;
+    // A repair is resolved by the integration that carried it.
+    for (const repair of s.repairs)
+      if (repair.task === tx.task && !repair.resolved)
+        repair.resolved = tx.next;
     delete state.reason;
     delete state.redo;
     delete state.reverify;
@@ -718,6 +740,7 @@ export class Controller {
   }
   private stop(status: string, reason?: string) {
     this.s.status = status;
+    this.s.stopped = { status, reason, at: new Date().toISOString() };
     this.j.save(this.s, status, null, { reason });
     return this.s;
   }

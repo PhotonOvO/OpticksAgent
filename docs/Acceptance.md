@@ -4,7 +4,7 @@
 
 ## 已覆盖的自动化验收
 
-在 Node.js 24.24.0 与 Git 2.56.1 环境运行 `npm test`。25 项通过，0 项跳过。测试文件位于 tests 目录。
+在 Node.js 24 环境运行 `npm test`。26 项通过，0 项跳过。测试文件位于 tests 目录。
 
 | 场景 | 已验证的结论 |
 |---|---|
@@ -26,6 +26,7 @@
 | 撤销后下游重验 | 撤销决策后上游重做，下游已 `DONE` 任务仅重验通过即恢复，不重新调用 Engineer |
 | 共享对象库与环境白名单 | `repository: shared` 建立 alternates 复用对象库；`environment` 白名单透传已声明变量并屏蔽未声明宿主变量 |
 | Codex CLI | 替身可执行文件校验参数、输入、输出与 Worktree 只读探索（无 shell_tool 禁用、cwd 可见仓库文件）。截断、非 JSON、写事件与多个结果均不能通过 |
+| Codex commentary 与故障分类 | Codex 0.177 在探索前发出的 commentary `agent_message` 不计入结果，只接受 `final_answer`（无 phase 时保持旧行为）；两个 final_answer 仍判歧义。流缺陷一律抛 `operational("format")`，不按工程失败计入 `attempts`、不写教训（真实运行第一次 judge 调用发现，见下 L02 记录） |
 
 ## V3 进入真实工程前的验收任务
 

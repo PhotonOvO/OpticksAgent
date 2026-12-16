@@ -2,16 +2,19 @@
 
 从一份已经讨论过的任务清单出发，控制器按依赖执行，遇到设计分歧时比较候选方案，保留落选理由。阶段通过后，若下一阶段已授权，自动继续。
 
-当前为 **3.0.0-alpha.2**。单一 npm 包，Node.js 24、Git 和 TypeScript。Pi SDK 承载实施与独立审查会话，GPT 固定通过 Codex CLI 调用。状态和证据由 TypeScript 控制器管理。源工程只读，结果保留在隔离的 Git 仓库。未实现旧版状态迁移。
+当前为 **3.0.0-alpha.2**。单一 npm 包，Node.js 24、Git 和 TypeScript。Pi SDK 承载全部会话：实施、独立审查、方案裁决与阶段审查；示例的 `gpt-6.3-astra` 战略通道可由 Pi 的 Gemini 模型替代（`models.strategic` 接受 `gpt-6.3-astra` 或 `gemini/gemini-*`，只有前者走 Codex CLI）。状态和证据由 TypeScript 控制器管理。源工程只读，结果保留在隔离的 Git 仓库。未实现旧版状态迁移。
 
 本版 V3 升级包含：
 
 - **原生 Coding Agent 会话**：Engineer 在隔离 Worktree 内使用 `read` / `edit` / `write` / `grep` / `run_check` + `request_decision` 多轮探索、局部编辑并自主跑验收检查自修，直到通过或主动举手。
 - **双重写权限护栏**：Phase 级 `scope` 模块目录允许业务代码重构与新建文件；验收测试、构建/策略配置等保护区由 Pi Extension 实时拦截，宿主 `git diff` 终审再次校验每个变更路径。
-- **Codex 只读全仓探索**：Judge 与 Phase 审查在隔离 Worktree 内以 `--sandbox read-only` 运行，可自主读取源码与调用链，保持零写入和 `--output-schema` 结构化输出。
+- **按预算降级的模型路由**：战略通道按 Codex（ChatGPT 配额内不计费）→ Pi 计量模型 → Pi 免费模型 的顺序尝试；Codex 返回配额/限流错误时进入冷却并自动降级。计量模型的当日网关花费（LiteLLM `/spend/logs`，按模型名匹配）超过 `OPTICKS_PAID_BUDGET_USD`（默认 30）后，自动改用 `OPTICKS_FREE_MODEL`（默认 `deepseek/deepseek-v4-flash`）。降级结果记录在 REPLY 的 `usage.servedModel / requestedModel / routing`，网关不可达时保持计量模型可用。
+- **Codex 只读全仓探索（可选战略通道）**：计划写 `gpt-6.3-astra` 时，Judge 与 Phase 审查仍以 Codex CLI `--sandbox read-only` 在隔离 Worktree 内运行并输出结构化结果；写 `gemini/gemini-*` 时同一角色改由 Pi 单轮会话承担，不下发工具。
 - **目标冻结、计划可演进**：Phase 目标与验收命令冻结；受阻时可通过受控 `replan` 插入前置子任务，控制器校验无环、不删验收、不越模块边界。
 - **结构化经验**：区分运行故障（网络/格式/超时独立重试，不污染经验库）与工程教训；决策与失败沉淀为带适用条件的 Markdown（`knowledge/decisions`、`knowledge/lessons`）；撤销后下游仅重验通过即可恢复 `DONE`。
 - **本地大仓与环境**：`repository: "shared"` 复用源仓库共享对象库，临时 Worktree 槽位复用；`environment` 显式声明环境变量组与白名单，不再硬编码固定列表。
+
+固化运行规则见 [AGENTS.md](AGENTS.md)。
 
 ## 先跑离线演示
 

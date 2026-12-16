@@ -14,6 +14,8 @@ import { join } from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { PiRuntime } from "../dist/runtime/pi.js";
 import { CodexRuntime, parseStream } from "../dist/runtime/codex.js";
+import { BudgetedRuntime, budgetSettings } from "../dist/routing.js";
+import { OperationalError } from "../dist/domain.js";
 import { approved, fork } from "../examples/fixture.mjs";
 
 const stream = [
@@ -51,6 +53,35 @@ test("Codex JSONL allows read-only exploration events but rejects truncated, non
     assert.throws(() => parseStream(encode(events)));
   }
   assert.throws(() => parseStream("approved"));
+});
+test("Codex commentary messages stay out of the result and stream defects are operational faults", () => {
+  // Codex 0.177 emits a commentary agent_message before exploring the worktree.
+  const commentary = [
+    stream[0],
+    stream[1],
+    {
+      type: "item.completed",
+      item: { type: "agent_message", phase: "commentary", text: "Opening the file" },
+    },
+    { type: "item.completed", item: { type: "command_execution", command: "cat a" } },
+    { ...stream[2], item: { ...stream[2].item, phase: "final_answer" } },
+    stream[3],
+  ];
+  assert.deepEqual(parseStream(encode(commentary)).data, approved);
+  // Two final answers are still ambiguous.
+  const twoFinal = [
+    stream[0],
+    stream[1],
+    { ...stream[2], item: { ...stream[2].item, phase: "final_answer" } },
+    { ...stream[2], item: { ...stream[2].item, phase: "final_answer" } },
+    stream[3],
+  ];
+  for (const events of [twoFinal, stream.slice(0, -1), [...stream, stream[2]]]) {
+    assert.throws(
+      () => parseStream(encode(events)),
+      (e) => e instanceof OperationalError && e.fault === "format",
+    );
+  }
 });
 test(
   "Codex adapter via local fixture executable, no model contacted",
@@ -104,6 +135,66 @@ console.log(` +
     );
   },
 );
+test("strategic channel prefers Codex, then metered Pi, then free Pi under a spend cap", async () => {
+  const settings = {
+    ...budgetSettings({}),
+    capUsd: 30,
+    paidModel: "gemini/gemini-4-neon",
+    freeModel: "deepseek/deepseek-v4-flash",
+    codexModel: "gpt-6.3-astra",
+    paidPattern: "gemini-4-neon",
+    cooldownMs: 60_000,
+    key: "k",
+  };
+  const stub = (fail = false) => ({
+    calls: [],
+    async ask(r) {
+      this.calls.push(r.model);
+      if (fail) throw new OperationalError("transport", "You've hit your usage limit. try again at 2:30 PM.");
+      return { data: { ok: true }, usage: { tokens: 1 } };
+    },
+  });
+  const req = (model) => ({ role: "judge", model, input: {}, timeoutMs: 1000 });
+
+  // Under the cap with a healthy Codex: Codex serves, Pi is untouched.
+  const pi = stub(), codex = stub();
+  const rt = new BudgetedRuntime(pi, codex, settings, async () => 12.5);
+  let reply = await rt.ask(req("gpt-6.3-astra"));
+  assert.deepEqual(codex.calls, ["gpt-6.3-astra"]);
+  assert.deepEqual(pi.calls, []);
+  assert.equal(reply.usage.servedModel, "gpt-6.3-astra");
+
+  // Codex quota exhausted: fall back to the metered Pi model and remember it.
+  const pi2 = stub(), codex2 = stub(true);
+  const rt2 = new BudgetedRuntime(pi2, codex2, settings, async () => 12.5, () => 1000);
+  reply = await rt2.ask(req("gpt-6.3-astra"));
+  assert.equal(reply.usage.servedModel, "gemini/gemini-4-neon");
+  await rt2.ask(req("gpt-6.3-astra"));
+  assert.equal(codex2.calls.length, 1, "cooldown skips Codex on the next call");
+
+  // Past the cap: the metered Pi model is skipped and the free model answers.
+  const pi3 = stub(), codex3 = stub(true);
+  const rt3 = new BudgetedRuntime(pi3, codex3, settings, async () => 31.2, () => 1000);
+  reply = await rt3.ask(req("gemini/gemini-4-neon"));
+  assert.deepEqual(pi3.calls, ["deepseek/deepseek-v4-flash"]);
+  assert.equal(reply.usage.servedModel, "deepseek/deepseek-v4-flash");
+  assert.match(reply.usage.routing.join(" "), /spend cap 30 USD/);
+
+  // An unreachable gateway keeps the metered model usable instead of failing.
+  const pi4 = stub();
+  const rt4 = new BudgetedRuntime(pi4, stub(), settings, async () => {
+    throw Error("offline");
+  });
+  reply = await rt4.ask(req("gemini/gemini-4-neon"));
+  assert.equal(reply.usage.servedModel, "gemini/gemini-4-neon");
+
+  // The free routine model never degrades further.
+  const pi5 = stub(), codex5 = stub();
+  const rt5 = new BudgetedRuntime(pi5, codex5, settings, async () => 99);
+  reply = await rt5.ask(req("deepseek/deepseek-v4-flash"));
+  assert.deepEqual(pi5.calls, ["deepseek/deepseek-v4-flash"]);
+  assert.equal(reply.usage.servedModel, "deepseek/deepseek-v4-flash");
+});
 test("Pi SDK uses real in-memory sessions with local SSE, exposes only request_decision to engineer", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "pi-local-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

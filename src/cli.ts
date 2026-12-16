@@ -27,6 +27,8 @@ const summary = (s: State) => ({
   head: s.head,
   phases: s.phases,
   tasks: s.tasks,
+  repairs: s.repairs,
+  stopped: s.stopped,
 });
 async function main() {
   const str = { type: "string" } as const;

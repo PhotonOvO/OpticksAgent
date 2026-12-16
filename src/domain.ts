@@ -70,6 +70,9 @@ const task = z.strictObject({
   decision: z.enum(["auto", "required"]).default("auto"),
   checks: z.array(check).min(1),
   external: check.optional(),
+  // Conventional-commit message for the hosted commit: first line subject,
+  // remaining lines body. No task, decision or phase identifiers belong here.
+  commit: text.optional(),
 });
 export const taskSchema = task;
 const phase = z.strictObject({
@@ -114,12 +117,15 @@ export const PlanSchema = z.strictObject({
     sessionTurns: z.int().positive().max(200).default(24),
     callSeconds: z.int().positive().max(3600).default(300),
     checkSeconds: z.int().positive().max(3600).default(120),
-    maxContextBytes: z.int().min(2048).max(180000).default(96000),
+    maxContextBytes: z.int().min(2048).max(600000).default(96000),
   }),
   models: z.strictObject({
     routine: z.string().regex(/^deepseek\/[a-z0-9._-]*flash[a-z0-9._-]*$/i),
     engineering: z.string().regex(/^(google|gemini)\/gemini-[a-z0-9._-]+$/i),
-    strategic: z.literal("gpt-6.3-astra"),
+    // Strategic decisions run on Pi unless the legacy Codex model is named.
+    strategic: z
+      .string()
+      .regex(/^(gpt-6\.3-astra|(google|gemini)\/gemini-[a-z0-9._-]+)$/i),
   }),
 });
 export type Plan = z.infer<typeof PlanSchema>;
@@ -416,7 +422,9 @@ export const adviceSchema = z.strictObject({
   reason: text,
   risks: z.array(text),
   revisit: z.array(text),
-  sources: z.array(path),
+  // Evidence requests are matched against the task whitelist and resolved through
+  // checkedPath, so a malformed model path must not be a schema-level hard error.
+  sources: z.array(z.string().trim().min(1).max(280)),
   rejections: z.array(z.strictObject({ id, reason: text })),
 });
 export type Fork = z.infer<typeof forkSchema>;

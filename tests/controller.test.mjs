@@ -21,7 +21,7 @@ import {
   approve,
   OperationalError,
 } from "../dist/domain.js";
-import { Workspace, git, checkedPath } from "../dist/workspace.js";
+import { Workspace, git, checkedPath, commitMessage } from "../dist/workspace.js";
 
 function setup(t, fn) {
   const f = fixture(fn);
@@ -42,6 +42,24 @@ function inspect(f, fn) {
     j.close();
   }
 }
+test("hosted commit messages follow the repository convention without task or decision ids", (t) => {
+  // Explicit conventional message wins, subject and body split cleanly.
+  const explicit = commitMessage({
+    id: "A111",
+    title: "A111 destructor order",
+    commit:
+      "feat(rhi): assert the destructor order\n\nDrain uploads and frame slots first, then release the surface.\n",
+  });
+  assert.equal(explicit.subject, "feat(rhi): assert the destructor order");
+  assert.equal(
+    explicit.body,
+    "Drain uploads and frame slots first, then release the surface.",
+  );
+  // Without an explicit message the task id and decision marker are stripped.
+  const derived = commitMessage({ id: "T9", title: "A108 migrate frame consumers [D4]" });
+  assert.equal(derived.subject, "feat: migrate frame consumers");
+  assert.doesNotMatch(derived.subject, /A108|D4|T9/);
+});
 test("strict plan, scope, dependency and budget validation", (t) => {
   const f = fixture();
   t.after(f.cleanup);
@@ -302,6 +320,11 @@ test("final regression schedules a bounded repair with original acceptance check
   assert.equal(s.status, "COMPLETE");
   assert.equal(s.repairs.length, 1);
   assert.equal(s.repairs[0].task, "format");
+  // The repair is resolved by the integration that carried it, so a status
+  // panel can tell an open repair from an already resolved one.
+  assert.ok(s.repairs[0].resolved, "repair records the resolving commit");
+  assert.equal(s.stopped.status, "COMPLETE");
+  assert.equal(s.stopped.reason, undefined);
 });
 test("new approval can extend budget and phases without changing task authority", (t) => {
   const f = setup(t, (p) => (p.phases[1].authorized = false));
@@ -317,6 +340,17 @@ test("new approval can extend budget and phases without changing task authority"
     );
     extend(j, s, next, digest({ repo: f.repo, plan: next }));
     assert.equal(j.load().plan.phases[1].authorized, true);
+    // Resource limits may widen (a bigger context budget), never shrink.
+    const wider = structuredClone(next);
+    wider.limits.maxContextBytes = 480000;
+    extend(j, j.load(), wider, digest({ repo: f.repo, plan: wider }));
+    assert.equal(j.load().plan.limits.maxContextBytes, 480000);
+    const narrower = structuredClone(wider);
+    narrower.limits.maxContextBytes = 96000;
+    assert.throws(
+      () => extend(j, j.load(), narrower, digest({ repo: f.repo, plan: narrower })),
+      /Budget decrease/,
+    );
     assert.equal(j.load().plan.limits.calls, next.limits.calls);
   });
 });

@@ -7,12 +7,13 @@
 | src/domain.ts | Zod 合同、图校验、候选排序、否决规则、写入边界（`WriteGrant`/保护区/模块域）、受控 replan 校验和运行故障分类 |
 | src/controller.ts | 确定性调度、预算预扣、原生 Agent 会话、取证、验收、修复、Git 集成恢复和受控 replan |
 | src/runtime/pi.ts | Pi Coding Agent SDK 会话：Engineer 原生工具会话（read/edit/write/grep/run_check/request_decision）与 Pi Extension 实时写拦截；审查和旧式单轮兼容 |
-| src/runtime/codex.ts | 在隔离 Worktree 中以 `--sandbox read-only` 启动 Codex CLI，允许只读探索，逐条解析 JSONL 和结构化结果 |
+| src/runtime/codex.ts | 仅当 `models.strategic = gpt-6.3-astra` 时使用：以 `--sandbox read-only` 启动 Codex CLI，逐条解析 JSONL（只接受 `phase=final_answer` 的 agent_message）和结构化结果 |
 | src/runtime/live.ts | 将角色绑定到通道。替换终端时保持 Request / Reply 边界 |
+| src/routing.ts | 预算感知路由：Codex 配额失败冷却、网关 `/spend/logs` 查询计量模型当日花费、超过上限降级到免费 Pi 模型，并在 usage 里记录实际服务模型 |
 | src/knowledge.ts | 结构化经验：带适用条件的决策/失败 Markdown、写出与按任务过滤 |
 | src/store.ts | node:sqlite、单写者、事件链、撤销影响（下游仅重验）、计划演化校验和追加授权 |
 | src/workspace.ts | 隔离副本（独立或共享对象库）、复用 Worktree、写入边界终审、环境变量构建、命令超时和 Git 引用更新 |
-| src/cli.ts | 人工入口、审阅与交付 |
+| src/cli.ts | 人工入口、审阅与交付；`status` 摘要含 `repairs`（`resolved` 标记已解决）与 `stopped`（最后停止状态与原因） |
 
 Pi 提供会话、工具和供应商接入，TypeScript 控制器持有跨会话状态。没有 Python 控制器、服务进程、消息队列或多包构建。默认只对同一任务运行一个实施会话。方案竞争发生在同一问题的设计空间内。
 
@@ -74,9 +75,9 @@ Engineer 会话在临时隔离 Worktree 内运行，可调用 `read` / `grep` �
 - `phases[].scope` 声明该阶段允许自由重构和新建文件的模块目录；任务 `files` 仍可显式限定文件，`files` 与 `scope` 至少提供一项。
 - `protected` 追加保护区 glob/目录模式。`environment.groups` 选择环境变量组（`base`/`path`/`locale`/`temp`，默认四组共 10 个变量），`environment.allow` 显式透传额外变量名；不在声明内的宿主环境变量不会传给校验命令。
 - `repository` 为 `isolated`（默认，`--no-local` 完整副本）或 `shared`（本地大仓共享对象库，通过 Git alternates 复用）。临时 Worktree 槽位在多次尝试间复用。
-- `files` 限定可创建或替换的 UTF-8 文件。`context` 随首次请求发送。`additionalSources` 只有决策者要求取证时读取，最多两轮，记录内容与哈希。`external` 是前置探测命令，非零退出会延期。`decision` 可选 auto 或 required。
+- `files` 限定可创建或替换的 UTF-8 文件。`commit` 可选，给出宿主提交信息（首行 conventional commit 主题，其余行作为正文）；省略时控制器从 `title` 去掉任务编号后生成 `feat: ...`。任务、决策和阶段编号只保存在控制器状态与证据里，不写进提交消息。提交身份默认 `OpticksAgent <agent@localhost>`，可用 `OPTICKS_GIT_NAME` / `OPTICKS_GIT_EMAIL` 覆盖（例如改成仓库所有者的 GitHub 身份）。`context` 随首次请求发送。`additionalSources` 只有决策者要求取证时读取，最多两轮，记录内容与哈希。`external` 是前置探测命令，非零退出会延期。`decision` 可选 auto 或 required。
 - `limits.calls` 按控制器逻辑请求预扣，失败不退款。一次 Pi 会话可能有多个底层模型回合。用量按通道实际返回记录，不能当作精确 token 或金额硬上限。`seconds` 是运行期限，`attempts` 限制单任务失败重试，`runtimeRetries` 限制运行故障重试，`repairs` 限制每阶段的回归修复，`replans` 限制受控计划拆分次数，`sessionTurns` 限制单次原生会话轮数。单次调用、命令和输入大小另有限制。
-- 默认路由为 DeepSeek Flash 处理常规改动，Gemini 处理采纳后的实现、重试和独立复审，GPT 通过 Codex 做关键取舍与阶段审查。任务间不并发竞跑。底层适配器接口可以替换，目前由代码定义路由。
+- 默认路由为 DeepSeek Flash 处理常规改动，Gemini 处理采纳后的实现、重试和独立复审；战略通道（关键取舍与阶段审查）默认由 `models.strategic` 指定的 Pi Gemini 模型承担，只有写 `gpt-6.3-astra` 时才走 Codex CLI。路由按预算降级：Codex 配额/限流错误后冷却并改用计量 Pi 模型，计量模型当日花费超过 `OPTICKS_PAID_BUDGET_USD`（默认 30 USD）后改用免费 Pi 模型 `deepseek/deepseek-v4-flash`；`OPTICKS_GATEWAY_URL`、`OPTICKS_BUDGET_SINCE/UNTIL`、`OPTICKS_CODEX_COOLDOWN_MS` 可覆盖窗口与冷却。任务间不并发竞跑。底层适配器接口可以替换，目前由代码定义路由。
 
 ## 目标冻结与受控 replan
 

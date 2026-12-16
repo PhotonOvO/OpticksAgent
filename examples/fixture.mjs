@@ -159,6 +159,7 @@ assert.throws(()=>format('2x'))
     files: [id + ".mjs"],
     context: [id + ".test.mjs"],
     checks: [["node", id + ".test.mjs"]],
+    commit: "feat: implement " + id + "\n\nAdds the " + id + " module and keeps the tests green.",
   });
   const p = {
     version: 1,

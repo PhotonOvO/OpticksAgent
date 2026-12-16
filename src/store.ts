@@ -63,7 +63,8 @@ export interface State {
   status: string;
   tasks: Record<string, Progress>;
   decisions: Decision[];
-  repairs: { phase: string; task: string; proof: string }[];
+  repairs: { phase: string; task: string; proof: string; resolved?: string }[];
+  stopped?: { status: string; reason?: string; at: string };
   lessons: Lesson[];
   phases: { id: string; head: string; proof: string }[];
   calls: number;
@@ -292,12 +293,25 @@ export function extend(j: Journal, s: State, next: Plan, approval: string) {
     if (next.phases[i]?.authorized) p.authorized = true;
   }
   const extra = next.limits.seconds - s.approvedPlan.limits.seconds;
-  ensure(
-    extra >= 0 && next.limits.calls >= s.approvedPlan.limits.calls,
-    "Budget decrease unsupported",
-  );
-  allowed.limits.calls = next.limits.calls;
-  allowed.limits.seconds = next.limits.seconds;
+  // Resource limits may only widen: they never change targets, files, checks
+  // or model routes, so raising them is not new authority over the project.
+  for (const key of [
+    "calls",
+    "seconds",
+    "maxContextBytes",
+    "sessionTurns",
+    "callSeconds",
+    "checkSeconds",
+    "runtimeRetries",
+    "attempts",
+    "repairs",
+    "replans",
+  ] as const)
+    ensure(
+      next.limits[key] >= s.approvedPlan.limits[key],
+      "Budget decrease unsupported: " + key,
+    );
+  allowed.limits = { ...next.limits };
   ensure(
     digest(allowed) === digest(next) && s.approval !== approval,
     "Only additional phase authorization and budget increases are allowed",

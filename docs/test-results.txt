@@ -1,0 +1,41 @@
+
+> opticks-agent@3.0.0-alpha.2 test
+> npm run build && node --test --test-concurrency=1 tests/*.test.mjs
+
+
+> opticks-agent@3.0.0-alpha.2 build
+> tsc -p tsconfig.json
+
+✔ strict plan, scope, dependency and budget validation (124.058458ms)
+✔ strict approval rejects prose, string flags, and non-conformance (0.322833ms)
+✔ uncertainty is a range, vetoes and rejected alternatives cannot disappear (0.26625ms)
+✔ two real Git phases, source-bound Q&A, review, verification and idempotent resume (4532.588625ms)
+✔ rejected review consumes retries but never starves independent work (2550.577167ms)
+✔ external wait does not spend model calls, resume rechecks availability (5341.06875ms)
+✔ pause, exclusive writer, exact budget debit and denied next phase (963.641208ms)
+✔ no unrelated write or evidence request can escape the contract (2130.183833ms)
+✔ crash after ref update resumes PREPARED without repeating paid work (1928.678084ms)
+✔ phase rejection never yields COMPLETE, corrupt evidence and changed snapshot fail verification (1729.839875ms)
+✔ a later candidate breaking a previously accepted check blocks the next phase (4167.513833ms)
+✔ final regression schedules a bounded repair with original acceptance checks (6895.423667ms)
+✔ new approval can extend budget and phases without changing task authority (297.220041ms)
+✔ revocation results in a new decision, preserves previous evidence and skips unrelated work (3626.52575ms)
+✔ controlled replan inserts scoped prerequisites and keeps frozen acceptance (3045.016166ms)
+✔ replan outside the module scope is rejected without mutating the approved plan (979.208791ms)
+✔ phase module scope allows new files while protected paths stay locked (2351.747791ms)
+✔ operational faults retry independently without polluting lessons (1787.977667ms)
+✔ decisions and failures persist as structured markdown with applicability conditions (5726.622291ms)
+✔ revocation restores downstream tasks by re-verification without reimplementation (7814.130417ms)
+✔ shared object store and plan-declared environment whitelist (1329.518542ms)
+✔ Codex JSONL allows read-only exploration events but rejects truncated, non-JSON, write and multiple-result replies (0.819917ms)
+✔ Codex adapter via local fixture executable, no model contacted (174.093708ms)
+✔ Pi SDK uses real in-memory sessions with local SSE, exposes only request_decision to engineer (92.358125ms)
+✔ Pi native engineer session exposes coding tools and blocks out-of-scope writes via extension (34.908875ms)
+ℹ tests 25
+ℹ suites 0
+ℹ pass 25
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 58240.45275

@@ -1,0 +1,87 @@
+# OpticksAgent V3 · TypeScript
+
+从一份已经讨论过的任务清单出发，控制器按依赖执行，遇到设计分歧时比较候选方案，保留落选理由。阶段通过后，若下一阶段已授权，自动继续。
+
+当前为 **3.0.0-alpha.2**。单一 npm 包，Node.js 24、Git 和 TypeScript。Pi SDK 承载实施与独立审查会话，GPT 固定通过 Codex CLI 调用。状态和证据由 TypeScript 控制器管理。源工程只读，结果保留在隔离的 Git 仓库。未实现旧版状态迁移。
+
+本版 V3 升级包含：
+
+- **原生 Coding Agent 会话**：Engineer 在隔离 Worktree 内使用 `read` / `edit` / `write` / `grep` / `run_check` + `request_decision` 多轮探索、局部编辑并自主跑验收检查自修，直到通过或主动举手。
+- **双重写权限护栏**：Phase 级 `scope` 模块目录允许业务代码重构与新建文件；验收测试、构建/策略配置等保护区由 Pi Extension 实时拦截，宿主 `git diff` 终审再次校验每个变更路径。
+- **Codex 只读全仓探索**：Judge 与 Phase 审查在隔离 Worktree 内以 `--sandbox read-only` 运行，可自主读取源码与调用链，保持零写入和 `--output-schema` 结构化输出。
+- **目标冻结、计划可演进**：Phase 目标与验收命令冻结；受阻时可通过受控 `replan` 插入前置子任务，控制器校验无环、不删验收、不越模块边界。
+- **结构化经验**：区分运行故障（网络/格式/超时独立重试，不污染经验库）与工程教训；决策与失败沉淀为带适用条件的 Markdown（`knowledge/decisions`、`knowledge/lessons`）；撤销后下游仅重验通过即可恢复 `DONE`。
+- **本地大仓与环境**：`repository: "shared"` 复用源仓库共享对象库，临时 Worktree 槽位复用；`environment` 显式声明环境变量组与白名单，不再硬编码固定列表。
+
+## 先跑离线演示
+
+在解压后的项目目录执行以下命令。需要 Node.js 24、npm 和 Git。首次安装需要访问 npm 或已有缓存。
+
+```bash
+npm ci
+npm test
+npm run demo -- --keep
+```
+
+最后一条命令打印临时目录。示例在其中创建 `source`、`plan.json` 和 `run`。去掉 `--keep` 时，演示成功后自动清理。演示使用固定回复，实际运行 Git、验收命令、SQLite、证据校验和两阶段调度。测试还通过本地 SSE 服务运行实际 Pi SDK，并用替身进程测试 Codex 参数和 JSONL。**离线 COMPLETE 不代表真实模型已通过验收。**
+
+将下面的 RUN 改成输出目录下的 run。后续命令采用 Bash 写法，可直接用实际路径替换变量。
+
+```bash
+RUN=/tmp/opticks-demo-xxxx/run
+node dist/cli.js status --state "$RUN"
+node dist/cli.js decisions --state "$RUN"
+node dist/cli.js lessons --state "$RUN"
+node dist/cli.js impact --state "$RUN" --id D1
+node dist/cli.js verify --state "$RUN"
+node dist/cli.js events --state "$RUN"
+node dist/cli.js export --state "$RUN" > result.patch
+```
+
+在源项目根目录用 `git apply --check /绝对路径/result.patch` 检查可应用性。导出只允许已通过所有阶段且证据完整的运行。程序不会自动覆盖当前分支，也不会推送。
+
+## 准备真实运行
+
+**先评估执行权限。** Git 副本保护原工作树，无法隔离宿主系统。验收命令和测试加载的候选代码具有宿主用户的权限。请在低权限、无敏感凭据的隔离环境运行受信任的项目和检查。只向模型开放允许外发的代码。状态目录含明文源码、模型输入输出、测试日志和仓库副本，避免同步到公共空间。
+
+1. 运行 `node examples/demo.mjs --prepare` 可生成一份带真实基线提交的示例清单，且不会调用模型。自己的项目请将 `base` 设为已提交的完整 Git SHA-1，配置项目实际文件和验收命令。未提交的改动不会进入运行。
+2. 在 Pi 本地配置有权限使用的 DeepSeek Flash 和 Gemini 模型。通过已登录的 Codex CLI 访问 GPT。示例的 `google/gemini-4-neon` 是候选配置，交付环境的内置目录未注册它。应先配置准确的 provider/id，或在确认清单前明确选择自己可用的 Gemini 型号。程序不会自动换模型。
+3. 阅读规范化后的清单和所有命令，核对只读上下文、写入范围、阶段授权、预算和仓库路径，再使用其 approval。哈希确认绑定清单和仓库路径，不提供身份签名。
+
+```bash
+REPO=/path/to/project
+PLAN=/path/to/plan.json
+RUN=/path/outside/project/run-001
+node dist/cli.js doctor --repo "$REPO" --plan "$PLAN"
+node dist/cli.js plan --repo "$REPO" --plan "$PLAN"
+node dist/cli.js run --repo "$REPO" --plan "$PLAN" --state "$RUN" --approve <HASH> --watch
+```
+
+把 `<HASH>` 整体替换为上一步的 approval。`doctor` 只检查本地 Pi 目录和 CLI 版本，不验证账号权益。清单的 `phases[].scope` 声明该阶段可自由重构/新建文件的模块目录，`protected` 追加保护区模式，`environment` 声明校验命令可继承的环境变量组（`base`/`path`/`locale`/`temp`）与显式白名单 `allow`，`repository: "shared"` 可让隔离仓库共享源仓库对象库以适配本地大仓。`run` 和 `resume` 会产生真实调用。建议先用小工程验证路由、调用费用和权限。若只准备了初步想法，可先用以下独立命令生成问题和草案，多轮时把上次结果与自己的补充写入 brief。该命令会调用一次 Pi 会话，不修改工程，也不启动执行。草案需人工整理为有效清单并确认。
+
+```bash
+node dist/cli.js research --live --input brief.md --model deepseek/deepseek-flash > draft.json
+```
+
+## 复查、推翻和续跑
+
+```bash
+node dist/cli.js pause --state "$RUN"
+node dist/cli.js decisions --state "$RUN"
+node dist/cli.js impact --state "$RUN" --id D1
+node dist/cli.js revoke --state "$RUN" --id D1 --reason "原方案遗漏了下一阶段的兼容条件"
+node dist/cli.js resume --state "$RUN" --watch
+```
+
+暂停在下一个调度或调用检查点生效。待当前写入进程退出后再撤销。旧决定和提交留档，受影响任务回到就绪，后续阶段重新验收。重新实现从当前集成提交开始，旧改动需要通过新提交修正。离线演示禁止切换到 live 续跑，自动化测试包含离线撤销后的二次实现。
+
+| 状态 | 行为与处理 |
+|---|---|
+| COMPLETE | 全部阶段通过。先 verify，再 export |
+| PARTIAL_DEFERRED | 查看 status。外部条件恢复后 resume，带 --watch 时约每分钟复查等待条件 |
+| WAIT_DECISION / EXHAUSTED | 这是任务状态。查看失败记录后可执行 `retry --state DIR --id TASK --reason "新依据"`，然后 resume |
+| GATE_FAILED | 复查阶段测试或审查结果。修复环境后可 resume。需要改变既有决定时先 impact 和 revoke |
+| WAIT_AUTHORIZATION / CALL_LIMIT / TIME_LIMIT | 生成更新后的清单，重新 plan 取得新哈希，再执行 `extend --state DIR --plan updated.json --approve HASH` 和 resume。只接受新增阶段授权或增加总调用数和总秒数；已通过 replan 插入的任务会被保留 |
+| PAUSED | 执行 resume。总时限从首次授权开始，暂停期间继续计算 |
+
+运行完成的退出码为 0，有待处理项为 2，命令错误为 1。`verify` 成功说明当前日志和已接受的阶段证据一致，是否完成仍需看 status。详见 [架构说明](docs/Architecture.md) 和 [验收与后续清单](docs/Acceptance.md)。

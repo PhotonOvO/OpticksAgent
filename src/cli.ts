@@ -1,0 +1,198 @@
+#!/usr/bin/env node
+import { parseArgs } from "node:util";
+import { execFileSync } from "node:child_process";
+import { resolve, join } from "node:path";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { z } from "zod";
+import { PlanSchema, parsePlan, ensure, message } from "./domain.js";
+import { create, run, verify } from "./controller.js";
+import {
+  Journal,
+  initial,
+  affected,
+  extend,
+  revoke,
+  type State,
+} from "./store.js";
+import { Workspace, separate } from "./workspace.js";
+
+const print = (x: unknown) => console.log(JSON.stringify(x, null, 2));
+const read = (p: string) => readFileSync(p, "utf8");
+const summary = (s: State) => ({
+  status: s.status,
+  mode: s.mode,
+  calls: s.calls,
+  budget: s.plan.limits.calls,
+  deadline: new Date(s.deadline),
+  head: s.head,
+  phases: s.phases,
+  tasks: s.tasks,
+});
+async function main() {
+  const str = { type: "string" } as const;
+  const {
+    positionals: [cmd],
+    values: a,
+  } = parseArgs({
+    allowPositionals: true,
+    options: {
+      repo: str,
+      state: str,
+      plan: str,
+      approve: str,
+      id: str,
+      reason: str,
+      input: str,
+      model: str,
+      live: { type: "boolean" },
+      watch: { type: "boolean" },
+    },
+  });
+  if (!cmd || cmd === "help")
+    return console.log(
+      "opticks-agent research --live --input brief.md --model provider/model\nplan | doctor --repo DIR --plan plan.json\nrun --repo DIR --plan plan.json --state DIR --approve HASH [--watch]\nstatus | verify | events | decisions | lessons | pause | resume | export --state DIR\nextend --state DIR --plan updated.json --approve HASH\nimpact | revoke | retry --state DIR --id ID [--reason TEXT]",
+    );
+  if (cmd === "research") {
+    ensure(
+      a.live && a.input && a.model,
+      "Use research --live --input brief.md --model provider/id",
+    );
+    const { PiRuntime } = await import("./runtime/pi.js");
+    return print(
+      (
+        await new PiRuntime().ask({
+          role: "research",
+          model: a.model,
+          timeoutMs: 180000,
+          input: {
+            brief: read(a.input),
+            planSchema: z.toJSONSchema(PlanSchema),
+          },
+        })
+      ).data,
+    );
+  }
+  if (["plan", "run", "doctor"].includes(cmd)) {
+    ensure(a.repo && a.plan, "Missing --repo or --plan");
+    const plan = parsePlan(JSON.parse(read(a.plan))),
+      repo = separate(
+        a.repo,
+        a.state ?? resolve(a.repo, "../.opticks-preview"),
+      );
+    const preview = initial(plan, repo, "live");
+    if (cmd === "plan")
+      return print({ repo, plan, approval: preview.approval });
+    if (cmd === "doctor") {
+      const { catalog } = await import("./runtime/pi.js");
+      return print({
+        node: process.version,
+        git: execFileSync("git", ["--version"], { encoding: "utf8" }).trim(),
+        codex: execFileSync("codex", ["--version"], {
+          encoding: "utf8",
+        }).trim(),
+        pi: await catalog([plan.models.routine, plan.models.engineering]),
+        strategic: plan.models.strategic,
+        accountAccess: "untested",
+      });
+    }
+    ensure(a.state && a.approve, "Require --state and explicit --approve HASH");
+    create(plan, repo, a.state, "live", a.approve);
+  }
+  ensure(a.state, "Missing --state");
+  const dir = resolve(a.state);
+  ensure(existsSync(join(dir, "run.sqlite")), "Unknown state directory");
+  if (cmd === "pause") return writeFileSync(join(dir, "PAUSE"), "pause\n");
+  if (cmd === "run" || cmd === "resume") {
+    const { LiveRuntime } = await import("./runtime/live.js");
+    const runtime = new LiveRuntime();
+    let first = true;
+    for (;;) {
+      const s = await run(dir, runtime, "live", first && cmd === "resume");
+      first = false;
+      print(summary(s));
+      if (
+        a.watch &&
+        s.status === "PARTIAL_DEFERRED" &&
+        Object.values(s.tasks).some((t) => t.status === "WAIT_EXTERNAL")
+      ) {
+        await new Promise((r) =>
+          setTimeout(r, Math.max(1, Math.min(60000, s.deadline - Date.now()))),
+        );
+        continue;
+      }
+      if (s.status !== "COMPLETE") process.exitCode = 2;
+      return;
+    }
+  }
+  const j = new Journal(
+    dir,
+    !["retry", "revoke", "extend"].includes(cmd ?? ""),
+  );
+  try {
+    const s = j.load();
+    ensure(s, "Empty state");
+    switch (cmd) {
+      case "status":
+        return print({
+          ...summary(s),
+          last: j.read(String(j.events().at(-1)!.object)).data,
+        });
+      case "events":
+        return print(j.events());
+      case "verify":
+        return print(verify(j));
+      case "decisions":
+        return print(s.decisions);
+      case "lessons":
+        return print(s.lessons);
+      case "extend": {
+        verify(j);
+        ensure(a.plan && a.approve, "Use --plan and --approve");
+        extend(j, s, parsePlan(JSON.parse(read(a.plan))), a.approve);
+        return print(summary(s));
+      }
+      case "impact":
+        return print(affected(s, a.id ?? ""));
+      case "revoke":
+        verify(j);
+        return print(revoke(j, s, a.id ?? "", a.reason ?? ""));
+      case "retry": {
+        verify(j);
+        const task = a.id && s.tasks[a.id];
+        ensure(
+          task &&
+            ["EXHAUSTED", "WAIT_DECISION"].includes(task.status) &&
+            a.reason?.trim(),
+          "Provide a blocked task ID and --reason",
+        );
+        task.status = "READY";
+        task.tries = 0;
+        task.reason = a.reason;
+        s.status = "READY";
+        j.save(s, "MANUAL_RETRY", a.id!, { reason: a.reason });
+        return print(summary(s));
+      }
+      case "export": {
+        verify(j);
+        ensure(s.status === "COMPLETE", "Only accepted phases may be exported");
+        const ws = new Workspace(dir);
+        process.stdout.write(
+          execFileSync(
+            "git",
+            ["diff", "--binary", "--no-ext-diff", s.plan.base, s.head, "--"],
+            { cwd: ws.repo, maxBuffer: 32e6 },
+          ),
+        );
+        return;
+      }
+      default:
+        throw Error("Unknown command. Try help");
+    }
+  } finally {
+    j.close();
+  }
+}
+main().catch((e) => {
+  console.error(message(e));
+  process.exitCode = 1;
+});

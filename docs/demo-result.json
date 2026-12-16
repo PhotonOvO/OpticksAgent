@@ -1,0 +1,52 @@
+{
+  "result": {
+    "events": 55,
+    "mode": "offline",
+    "head": "4242c261128ac3907abf518abb685062dcaf2485",
+    "status": "COMPLETE",
+    "phases": 2
+  },
+  "decisions": [
+    {
+      "id": "D1",
+      "selected": "A",
+      "rejected": [
+        {
+          "id": "B",
+          "reason": "Extra dependency for a fixed grammar"
+        }
+      ]
+    }
+  ],
+  "calls": [
+    "engineer deepseek/deepseek-flash",
+    "judge gpt-6.3-astra",
+    "judge gpt-6.3-astra",
+    "engineer google/gemini-4-neon",
+    "review google/gemini-4-neon",
+    "engineer deepseek/deepseek-flash",
+    "review google/gemini-4-neon",
+    "phase gpt-6.3-astra",
+    "engineer deepseek/deepseek-flash",
+    "review google/gemini-4-neon",
+    "phase gpt-6.3-astra"
+  ],
+  "tasks": {
+    "parse": {
+      "status": "DONE",
+      "tries": 0,
+      "decision": "D1",
+      "commit": "abdc35dd0090d5ebd5107130d8f3cdcff74c1df9"
+    },
+    "label": {
+      "status": "DONE",
+      "tries": 0,
+      "commit": "8d6e7bad97a44aee4f8530085c6528bb5220281a"
+    },
+    "format": {
+      "status": "DONE",
+      "tries": 0,
+      "commit": "4242c261128ac3907abf518abb685062dcaf2485"
+    }
+  }
+}

@@ -160,6 +160,15 @@ test("rejected review consumes retries but never starves independent work", asyn
     ),
     "",
   );
+  // The retry sees the rejected candidate diff instead of restarting blind.
+  const retries = rt.calls.filter(
+    (c) => c.role === "engineer" && c.input.task.id === "parse",
+  );
+  assert.ok(retries.length > 1);
+  assert.ok(
+    retries.some((c) => c.input.previousAttempt && c.input.previousAttempt.diff.includes("parse.mjs")),
+    "rejected candidate diff is carried into the next attempt",
+  );
 });
 test("external wait does not spend model calls, resume rechecks availability", async (t) => {
   const f = setup(
@@ -345,7 +354,29 @@ test("new approval can extend budget and phases without changing task authority"
     wider.limits.maxContextBytes = 480000;
     extend(j, j.load(), wider, digest({ repo: f.repo, plan: wider }));
     assert.equal(j.load().plan.limits.maxContextBytes, 480000);
-    const narrower = structuredClone(wider);
+    // A phase scope may widen (never narrow), e.g. to authorize a header the
+    // reviewer requires.
+    const scoped = structuredClone(wider);
+    scoped.phases[0].scope = [...(scoped.phases[0].scope ?? []), "extra"];
+    extend(j, j.load(), scoped, digest({ repo: f.repo, plan: scoped }));
+    assert.deepEqual(j.load().plan.phases[0].scope, ["extra"]);
+    const narrowedScope = structuredClone(scoped);
+    narrowedScope.phases[0].scope = [];
+    assert.throws(
+      () => extend(j, j.load(), narrowedScope, digest({ repo: f.repo, plan: narrowedScope })),
+      /Scope narrowing/,
+    );
+    // The owner may also re-route a model through extend (new approval hash).
+    const rerouted = structuredClone(scoped);
+    rerouted.models.engineering = "deepseek/deepseek-v4-flash";
+    extend(j, j.load(), rerouted, digest({ repo: f.repo, plan: rerouted }));
+    assert.equal(j.load().plan.models.engineering, "deepseek/deepseek-v4-flash");
+    // Prompt-side guidance (no write authority) may be updated too.
+    const guided = structuredClone(rerouted);
+    guided.design = rerouted.design + " Extra owner guidance.";
+    extend(j, j.load(), guided, digest({ repo: f.repo, plan: guided }));
+    assert.match(j.load().plan.design, /Extra owner guidance/);
+    const narrower = structuredClone(scoped);
     narrower.limits.maxContextBytes = 96000;
     assert.throws(
       () => extend(j, j.load(), narrower, digest({ repo: f.repo, plan: narrower })),

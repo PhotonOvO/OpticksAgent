@@ -5,8 +5,8 @@
 ## 1. 模型与预算路由
 
 - 允许的 Pi 模型只有两个，其它型号（含 `gemini/gemini-3.8-flash`）不得进入 plan 或运行时配置：
-  - `deepseek/deepseek-v4-flash` — 免费，routine 通道与降级兜底；
-  - `gemini/gemini-4-neon` — 计量，engineering 通道与战略通道的第二顺位。
+  - `deepseek/deepseek-v4-flash` — 免费，routine 与 engineering 通道的默认模型（含 review），也是降级兜底；
+  - `gemini/gemini-4-neon` — 计量，仅在 owner 明确批准时用于 engineering/review，或作为战略通道的第二顺位；超过 `OPTICKS_PAID_BUDGET_USD` 即自动降级到 deepseek。
 - 战略通道按 `gpt-6.3-astra`（Codex CLI，ChatGPT 配额内不计费）→ `gemini/gemini-4-neon` → `deepseek/deepseek-v4-flash` 依次尝试；Codex 返回配额/限流错误后进入冷却（`OPTICKS_CODEX_COOLDOWN_MS`，默认 30 分钟）并降级。
 - 计量模型额度：网关当日该模型花费（`OPTICKS_PAID_MODEL_PATTERN`，默认 `gemini-4-neon`）达到 `OPTICKS_PAID_BUDGET_USD`（默认 30 USD）后自动降级到免费模型；网关不可达 fail-open。窗口用 `OPTICKS_BUDGET_SINCE/UNTIL`。
 - 网关 `OPTICKS_GATEWAY_URL`（默认 `https://tokenapi.happyelements.net`，LiteLLM Enterprise，`/openapi.json` 列全部路径）；key 取 `OPTICKS_GATEWAY_KEY` 或 Pi `auth.json`（沙箱目录里是 `gemini`/`deepseek` 两个 provider 各存一份同一把 key）。
@@ -24,6 +24,9 @@
 - 提交作者默认 `PhotonOvO <photonovo@users.noreply.github.com>`，可用 `OPTICKS_GIT_NAME` / `OPTICKS_GIT_EMAIL` 覆盖。状态目录里 1:1 的原始提交（含编号）只作证据，交付前用 `format-patch` + 重写信息落地。
 
 ## 3. plan.json 规则
+
+- `extend` 可在 owner 批准（新 approval hash）下放宽：`limits` 各类资源上限单调上调、`phases[].scope` 只增不减、`models` 改路由、`intent/design/constraints/future` 的提示性文字（无写权限）；不可缩小或删除。
+- 评审/检查否决的候选提交（`state.tasks[].lastCandidate`）会带进下一次 Engineer 请求的 `previousAttempt`（sha / 文件列表 / 截断 diff），重试修复既有 diff 而不是从 base 重来；成功后清除。
 
 - `constraints` 只写宿主/仓库能判定的硬约束，来源必须是仓库文档（AGENTS.md、roadmap、检查脚本）或 `plan.protected`。OpticksAgent 自身的机制限制（会话轮数、上下文预算、`violations` 语义、`additionalSources` 上限、工具链环境说明）写进 `design`，不要混进 `constraints`。
 - `additionalSources` 只列小文件；`context + files + additionalSources` 总量必须低于 `maxContextBytes`。大实现文件（数百 KB 的 .cpp/.h）不进，让 Engineer 自己在 worktree 里读。

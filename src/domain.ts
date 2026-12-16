@@ -121,7 +121,12 @@ export const PlanSchema = z.strictObject({
   }),
   models: z.strictObject({
     routine: z.string().regex(/^deepseek\/[a-z0-9._-]*flash[a-z0-9._-]*$/i),
-    engineering: z.string().regex(/^(google|gemini)\/gemini-[a-z0-9._-]+$/i),
+    // Engineering work runs on a Gemini model or on the free DeepSeek flash.
+    engineering: z
+      .string()
+      .regex(
+        /^(deepseek\/[a-z0-9._-]*flash[a-z0-9._-]*|(google|gemini)\/gemini-[a-z0-9._-]+)$/i,
+      ),
     // Strategic decisions run on Pi unless the legacy Codex model is named.
     strategic: z
       .string()

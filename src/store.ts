@@ -42,6 +42,9 @@ export interface Progress {
   // Downstream of a revoked decision: restore DONE when re-verification passes.
   reverify?: boolean;
   repairChecks?: string[][];
+  // Last committed candidate, kept so a rejected attempt can be repaired
+  // instead of restarting from the base commit.
+  lastCandidate?: { sha: string; names: string[]; diff: string };
 }
 export interface ReplanRecord {
   phase: string;
@@ -282,7 +285,8 @@ export function verifyPlanEvolution(s: State) {
   );
 }
 // Explicitly authorize additional phases or extend a budget without changing
-// already reviewed targets, model routes, or the original start time.
+// already reviewed targets or the original start time. Owner approval may
+// re-route models or widen a phase scope.
 export function extend(j: Journal, s: State, next: Plan, approval: string) {
   ensure(
     !s.prepared && digest({ repo: s.repo, plan: next }) === approval,
@@ -291,6 +295,15 @@ export function extend(j: Journal, s: State, next: Plan, approval: string) {
   const allowed = structuredClone(s.approvedPlan);
   for (const [i, p] of allowed.phases.entries()) {
     if (next.phases[i]?.authorized) p.authorized = true;
+    // The owner may widen a phase module scope (a superset only): a narrower
+    // or reordered scope would remove already reviewed write authority.
+    const wider = next.phases[i]?.scope ?? [];
+    const current = new Set(p.scope);
+    ensure(
+      [...current].every((d) => wider.includes(d)),
+      "Scope narrowing unsupported",
+    );
+    p.scope = [...wider];
   }
   const extra = next.limits.seconds - s.approvedPlan.limits.seconds;
   // Resource limits may only widen: they never change targets, files, checks
@@ -312,6 +325,14 @@ export function extend(j: Journal, s: State, next: Plan, approval: string) {
       "Budget decrease unsupported: " + key,
     );
   allowed.limits = { ...next.limits };
+  // Owner approval also covers a model route change (e.g. metered Gemini to the
+  // free DeepSeek flash for engineering work) and prompt-side guidance that
+  // carries no write authority: intent, design, constraints and future.
+  allowed.models = structuredClone(next.models);
+  allowed.intent = next.intent;
+  allowed.design = next.design;
+  allowed.constraints = [...next.constraints];
+  allowed.future = [...next.future];
   ensure(
     digest(allowed) === digest(next) && s.approval !== approval,
     "Only additional phase authorization and budget increases are allowed",

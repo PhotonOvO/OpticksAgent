@@ -376,6 +376,7 @@ export class Controller {
       task: t,
       before,
       lastFailure: state.reason,
+      ...(state.lastCandidate ? { previousAttempt: state.lastCandidate } : {}),
       grant: {
         files: grant.files,
         scope: grant.scope,
@@ -578,6 +579,14 @@ export class Controller {
           .join("\n")
           .slice(-3000),
     );
+    // Keep the candidate across a possible review or check rejection, so the
+    // next attempt repairs the rejected diff instead of re-deriving it from the
+    // base commit with only a prose complaint.
+    state.lastCandidate = {
+      sha: candidate.sha,
+      names: candidate.names,
+      diff: candidate.diff.slice(0, 20000),
+    };
     const review = approve(
       parseReply(
         reviewSchema,
@@ -632,6 +641,7 @@ export class Controller {
     delete state.redo;
     delete state.reverify;
     delete state.repairChecks;
+    delete state.lastCandidate;
     delete state.faults;
     const d = s.decisions.find((x) => x.id === state.decision);
     if (d) d.commit = tx.next;

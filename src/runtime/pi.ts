@@ -340,12 +340,21 @@ export class PiRuntime implements Runtime {
             "network",
             last.errorMessage + " " + activity(),
           );
-        ensure(
-          last?.role === "assistant" && last.stopReason === "stop",
-          last?.role === "assistant"
-            ? (last.errorMessage ?? "Incomplete Pi response") + " " + activity()
-            : "Missing Pi response " + activity(),
-        );
+        if (last?.role !== "assistant" || last.stopReason !== "stop") {
+          // Keep why a session ended without a verdict: stop reason and the
+          // tail of whatever the model last said.
+          const why =
+            last?.role === "assistant"
+              ? `${last.errorMessage ?? "Incomplete Pi response"} stop=${String(last.stopReason)}`
+              : "Missing Pi response";
+          throw Error(
+            why +
+              " " +
+              activity() +
+              " last: " +
+              (session.getLastAssistantText() ?? "").slice(-300),
+          );
+        }
         const text = session.getLastAssistantText() ?? "";
         try {
           data = strictJSON(text);

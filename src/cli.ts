@@ -70,7 +70,7 @@ async function main() {
         await new PiRuntime().ask({
           role: "research",
           model: a.model,
-          timeoutMs: 180000,
+          timeoutMs: 900000,
           input: {
             brief: read(a.input),
             planSchema: z.toJSONSchema(PlanSchema),

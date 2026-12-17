@@ -195,6 +195,9 @@ async function main() {
         );
         task.status = "READY";
         task.tries = 0;
+        // A manual retry also resets the operational-fault counter, otherwise
+        // one more transport fault would exhaust the task immediately.
+        task.faults = 0;
         task.reason = a.reason;
         s.status = "READY";
         j.save(s, "MANUAL_RETRY", a.id!, { reason: a.reason });

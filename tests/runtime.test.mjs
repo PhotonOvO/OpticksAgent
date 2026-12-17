@@ -68,6 +68,17 @@ test("Codex commentary messages stay out of the result and stream defects are op
     stream[3],
   ];
   assert.deepEqual(parseStream(encode(commentary)).data, approved);
+  // A write-mode engineer session may report apply_patch edits; read-only
+  // judge/phase streams must still reject them.
+  const edited = [
+    stream[0],
+    stream[1],
+    { type: "item.completed", item: { type: "file_change", path: "a.mjs" } },
+    { ...stream[2], item: { ...stream[2].item, phase: "final_answer" } },
+    stream[3],
+  ];
+  assert.deepEqual(parseStream(encode(edited), { allowEdits: true }).data, approved);
+  assert.throws(() => parseStream(encode(edited)));
   // Two final answers are still ambiguous.
   const twoFinal = [
     stream[0],

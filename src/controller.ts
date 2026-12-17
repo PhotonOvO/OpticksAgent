@@ -699,7 +699,17 @@ export class Controller {
       progress.status = "READY";
       progress.redo = true;
       progress.reason = reason;
-      progress.repairChecks = failures.map((x) => x.cmd);
+      // Phase checks are cumulative, so the same failing command can appear
+      // several times; run each distinct repair command once.
+      const seen = new Set<string>();
+      progress.repairChecks = failures
+        .map((x) => x.cmd)
+        .filter((cmd) => {
+          const key = JSON.stringify(cmd);
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
       delete progress.commit;
       j.save(s, "REPAIR", task.id, { proof, reason });
       return;

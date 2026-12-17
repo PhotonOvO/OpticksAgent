@@ -120,12 +120,18 @@ export const PlanSchema = z.strictObject({
     maxContextBytes: z.int().min(2048).max(600000).default(96000),
   }),
   models: z.strictObject({
-    routine: z.string().regex(/^deepseek\/[a-z0-9._-]*flash[a-z0-9._-]*$/i),
+    // Routine work is the free DeepSeek flash by default; the owner may route
+    // it to a Gemini model for a run (e.g. a task that needs a stronger model).
+    routine: z
+      .string()
+      .regex(
+        /^(deepseek\/[a-z0-9._-]*flash[a-z0-9._-]*|(google|gemini)\/gemini-[a-z0-9._-]+|gpt-6\.3-astra)$/i,
+      ),
     // Engineering work runs on a Gemini model or on the free DeepSeek flash.
     engineering: z
       .string()
       .regex(
-        /^(deepseek\/[a-z0-9._-]*flash[a-z0-9._-]*|(google|gemini)\/gemini-[a-z0-9._-]+)$/i,
+        /^(deepseek\/[a-z0-9._-]*flash[a-z0-9._-]*|(google|gemini)\/gemini-[a-z0-9._-]+|gpt-6\.3-astra)$/i,
       ),
     // Strategic decisions run on Pi unless the legacy Codex model is named.
     strategic: z

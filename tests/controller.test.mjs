@@ -11,7 +11,7 @@ import {
   advice,
   approved,
 } from "../examples/fixture.mjs";
-import { run, create, verify, Controller } from "../dist/controller.js";
+import { run, create, verify, Controller, boundedDiff } from "../dist/controller.js";
 import { Journal, affected, revoke, extend } from "../dist/store.js";
 import {
   digest,
@@ -42,6 +42,17 @@ function inspect(f, fn) {
     j.close();
   }
 }
+test("a cumulative diff over the review budget keeps the stat and whole file sections", () => {
+  const file = (n) => `diff --git a/f${n}.txt b/f${n}.txt\n` + ("+x\n".repeat(50));
+  const diff = Array.from({ length: 10 }, (_, i) => file(i)).join("");
+  assert.equal(boundedDiff(diff, diff.length + 10), diff);
+  const small = boundedDiff(diff, 600);
+  assert.ok(small.length < diff.length);
+  assert.match(small, /compacted to fit/);
+  assert.match(small, /f0\.txt/);
+  // Sections that fit are whole diffs, not half hunks.
+  assert.ok(small.includes("diff --git a/f0.txt b/f0.txt"));
+});
 test("hosted commit messages follow the repository convention without task or decision ids", (t) => {
   // Explicit conventional message wins, subject and body split cleanly.
   const explicit = commitMessage({

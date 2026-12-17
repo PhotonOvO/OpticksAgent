@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { resolve, join } from "node:path";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { z } from "zod";
-import { PlanSchema, parsePlan, ensure, message } from "./domain.js";
+import { PlanSchema, parsePlan, ensure, message, type Plan } from "./domain.js";
 import { create, run, verify } from "./controller.js";
 import {
   Journal,
@@ -30,6 +30,52 @@ const summary = (s: State) => ({
   repairs: s.repairs,
   stopped: s.stopped,
 });
+// Inline python checks are the ones a plan author writes by hand: run them
+// once at plan time and reject script errors (a Traceback is a broken check,
+// not a red baseline).
+function lintChecks(
+  plan: Plan,
+  repo: string,
+): { checked: number; issues: { task: string; cmd: string[]; reason: string }[] } {
+  const issues: { task: string; cmd: string[]; reason: string }[] = [];
+  const seen = new Set<string>();
+  for (const p of plan.phases)
+    for (const t of p.tasks)
+      for (const cmd of t.checks) {
+        if (!/python/i.test(cmd[0] ?? "") || !cmd.includes("-c")) continue;
+        const key = JSON.stringify(cmd);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const r = spawnSync(cmd[0]!, cmd.slice(1), {
+          cwd: repo,
+          encoding: "utf8",
+          timeout: 20000,
+        });
+        const out = (r.stdout ?? "") + (r.stderr ?? "");
+        if (
+          r.error ||
+          /Traceback \(most recent call last\)|NameError|SyntaxError|IndentationError|ModuleNotFoundError/.test(
+            out,
+          )
+        )
+          issues.push({
+            task: t.id,
+            cmd,
+            reason: (r.error?.message ?? out).slice(-400),
+          });
+      }
+  return { checked: seen.size, issues };
+}
+// Each task costs at least one engineer call and one review; a required
+// decision adds a fork and a judge. Budget twice that plus phase reviews.
+function suggestCalls(plan: Plan): number {
+  let n = 0;
+  for (const p of plan.phases) {
+    n += 1;
+    for (const t of p.tasks) n += t.decision === "required" ? 4 : 2;
+  }
+  return Math.ceil(n * 2.5);
+}
 async function main() {
   const str = { type: "string" } as const;
   const {
@@ -87,8 +133,23 @@ async function main() {
         a.state ?? resolve(a.repo, "../.opticks-preview"),
       );
     const preview = initial(plan, repo, "live");
-    if (cmd === "plan")
-      return print({ repo, plan, approval: preview.approval });
+    if (cmd === "plan") {
+      const lint = lintChecks(plan, repo);
+      const suggested = suggestCalls(plan);
+      print({
+        repo,
+        plan,
+        approval: preview.approval,
+        lint,
+        budget: {
+          configuredCalls: plan.limits.calls,
+          suggestedCalls: suggested,
+          ok: plan.limits.calls >= suggested,
+        },
+      });
+      if (lint.issues.length) process.exitCode = 1;
+      return;
+    }
     if (cmd === "doctor") {
       const { catalog } = await import("./runtime/pi.js");
       return print({

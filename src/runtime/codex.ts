@@ -124,8 +124,8 @@ export class CodexRuntime implements Runtime {
         : r.role === "judge"
           ? "Choose a solution for the whole phase within owner constraints. Compare all candidates, including tradeoffs for every rejected ID. Explain deviations from the weighted ranking. You may inspect the repository read-only in the current working directory to discover missing context and call chains. Request evidence only from additionalSources if necessary. Use blocked if none is safe."
           : r.role === "phase"
-            ? "Review the cumulative diff and verification evidence against the phase goal and owner design. You may inspect the repository read-only in the current working directory. Approve only if all obligations are demonstrably met and decisions followed."
-            : "Independently review the actual candidate diff against the task, check evidence, constraints and adopted choice. Reject unsupported claims, bypasses and design drift. Approve only if the diff implements the task and every check evidence is real.";
+            ? "Review the cumulative diff and verification evidence against the phase goal and owner design. You may inspect the repository read-only in the current working directory. Approve only if all obligations are demonstrably met and decisions followed. Judge only the evidence supplied in this request (diff, results, plan constraints); never demand checks the frozen plan does not run."
+            : "Independently review the actual candidate diff against the task, check evidence, constraints and adopted choice. Reject unsupported claims, bypasses and design drift. Approve only if the diff implements the task and every check evidence is real. Judge only the evidence supplied in this request; never demand checks the frozen plan does not run.";
       const disabled = workspace
         ? ["hooks", "plugins", "multi_agent"]
         : ["shell_tool", "unified_exec", "hooks", "plugins", "multi_agent"];

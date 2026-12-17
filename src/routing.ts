@@ -2,7 +2,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import {
+  isOperational,
   message,
+  OperationalError,
   operational,
   type Reply,
   type Request,
@@ -103,6 +105,23 @@ export function chainFor(requested: string, s: BudgetSettings): Route[] {
 
 const QUOTA = /usage limit|quota|resets? (?:at|in)|try again at/i;
 
+// "try again at 9:37 PM" from the Codex quota error, as an absolute time.
+// The wording carries no date, so a time already in the past means tomorrow.
+export function quotaResetAt(text: string, now = Date.now()): number | undefined {
+  const m = /try again (?:at|in) (\d{1,2}):(\d{2})\s*(am|pm)?/i.exec(text);
+  if (!m) return undefined;
+  const at = new Date(now);
+  let hour = Number(m[1]);
+  const minute = Number(m[2]);
+  const meridiem = m[3]?.toLowerCase();
+  if (meridiem === "pm" && hour < 12) hour += 12;
+  if (meridiem === "am" && hour === 12) hour = 0;
+  at.setHours(hour, minute, 0, 0);
+  if (at.getTime() <= now) at.setDate(at.getDate() + 1);
+  // Never trust a reset further away than a day.
+  return Math.min(at.getTime(), now + 24 * 3600_000);
+}
+
 export class BudgetedRuntime implements Runtime {
   private codexDownUntil = 0;
   private spend?: { at: number; usd: number };
@@ -166,11 +185,22 @@ export class BudgetedRuntime implements Runtime {
       } catch (e) {
         const text = message(e);
         if (route.via === "codex" && QUOTA.test(text)) {
-          this.codexDownUntil = this.now() + this.settings.cooldownMs;
+          const until = quotaResetAt(text, this.now());
+          this.codexDownUntil = Math.max(
+            until ?? 0,
+            this.now() + this.settings.cooldownMs,
+          );
           notes.push(`codex unavailable: ${text.slice(0, 200)}`);
           continue;
         }
-        throw e;
+        // Keep the routing decision on the failure so a fault never looks like
+        // it came from the originally requested model.
+        const suffix =
+          ` [routing: requested ${r.model} via ${route.via}` +
+          `${notes.length ? "; " + notes.join("; ") : ""}]`;
+        if (isOperational(e))
+          throw new OperationalError(e.fault, e.message + suffix);
+        throw Error(text + suffix);
       }
     }
     throw operational(

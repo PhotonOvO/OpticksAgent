@@ -371,6 +371,8 @@ export class Controller {
       return;
     }
     const grant = grantFor(s.plan, p, t);
+    if (state.repairScope?.length)
+      grant.scope = [...new Set([...grant.scope, ...state.repairScope])];
     const context = () => ({
       ...this.summary(p, t),
       task: t,
@@ -393,6 +395,7 @@ export class Controller {
       grant,
       checks,
       checkSeconds: s.plan.limits.checkSeconds,
+      transcriptDir: join(j.dir, "sessions"),
     });
     const taskChecks = [...t.checks, ...(state.repairChecks ?? [])];
     let editOut: { kind: "edit" | "done"; choice: string | null } | undefined;
@@ -641,6 +644,7 @@ export class Controller {
     delete state.redo;
     delete state.reverify;
     delete state.repairChecks;
+    delete state.repairScope;
     delete state.lastCandidate;
     delete state.faults;
     const d = s.decisions.find((x) => x.id === state.decision);
@@ -699,6 +703,11 @@ export class Controller {
       progress.status = "READY";
       progress.redo = true;
       progress.reason = reason;
+      // The regression may come from an earlier phase: let the repair touch any
+      // module scope authorized up to this gate.
+      progress.repairScope = [
+        ...new Set(s.plan.phases.slice(0, i + 1).flatMap((x) => x.scope)),
+      ];
       // Phase checks are cumulative, so the same failing command can appear
       // several times; run each distinct repair command once.
       const seen = new Set<string>();
@@ -714,13 +723,20 @@ export class Controller {
       j.save(s, "REPAIR", task.id, { proof, reason });
       return;
     }
-    const diff = git(
+    const rawDiff = git(
       ws.repo,
       "diff",
       "--no-ext-diff",
       s.plan.base,
       s.head,
       "--",
+    );
+    // Keep the review payload inside the authorized context: a cumulative diff
+    // over several phases can exceed it. Compact by file, keeping the stat and
+    // as many complete file sections as fit.
+    const diff = boundedDiff(
+      rawDiff,
+      Math.floor(s.plan.limits.maxContextBytes * 0.55),
     );
     const tasks = Object.fromEntries(
       p.tasks.map((t) => [t.id, s.tasks[t.id]!.commit]),
@@ -869,4 +885,30 @@ export async function run(
   } finally {
     j.close();
   }
+}
+
+// Truncate a cumulative diff to a byte budget without cutting a hunk in half:
+// keep the stat summary and whole per-file sections.
+export function boundedDiff(diff: string, budget: number): string {
+  if (Buffer.byteLength(diff, "utf8") <= budget) return diff;
+  const sections = diff.split(/^(?=diff --git )/m).filter(Boolean);
+  const header = sections.filter((s) => !s.startsWith("diff --git "));
+  const files = sections.filter((s) => s.startsWith("diff --git "));
+  const stat = files
+    .map((s) => {
+      const name = /^diff --git a\/(\S+) b\//.exec(s)?.[1] ?? "?";
+      return `${name} (${Buffer.byteLength(s, "utf8")} bytes)`;
+    })
+    .join("\n");
+  let out = (header.join("") || "") + `\n[phase review: diff is ${Buffer.byteLength(diff, "utf8")} bytes, compacted to fit ${budget}]\nFiles:\n${stat}\n`;
+  let skipped = 0;
+  for (const section of files) {
+    if (Buffer.byteLength(out + section, "utf8") > budget) {
+      skipped++;
+      continue;
+    }
+    out += section;
+  }
+  if (skipped) out += `\n[${skipped} file diff(s) omitted: over the review budget]\n`;
+  return out;
 }

@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { PiRuntime } from "../dist/runtime/pi.js";
 import { CodexRuntime, parseStream } from "../dist/runtime/codex.js";
-import { BudgetedRuntime, budgetSettings } from "../dist/routing.js";
+import { BudgetedRuntime, budgetSettings, quotaResetAt } from "../dist/routing.js";
 import { OperationalError } from "../dist/domain.js";
 import { approved, fork } from "../examples/fixture.mjs";
 
@@ -146,6 +146,16 @@ console.log(` +
     );
   },
 );
+test("quota reset time is parsed and clamped to the future", () => {
+  const now = new Date(2026, 11, 17, 12, 0, 0).getTime();
+  const at = quotaResetAt("You've hit your usage limit. try again at 9:37 PM.", now);
+  assert.ok(at && at > now);
+  assert.equal(new Date(at).getHours(), 21);
+  // A time already past today rolls over to tomorrow.
+  const soon = quotaResetAt("try again at 9:00 AM", now);
+  assert.ok(soon && soon > now && new Date(soon).getDate() === 18);
+  assert.equal(quotaResetAt("no time here", now), undefined);
+});
 test("strategic channel prefers Codex, then metered Pi, then free Pi under a spend cap", async () => {
   const settings = {
     ...budgetSettings({}),

@@ -455,6 +455,8 @@ export interface Request {
   env?: Record<string, string>;
   checkSeconds?: number;
   maxTurns?: number;
+  // Directory where the session transcript is persisted (audit after failure).
+  transcriptDir?: string;
 }
 export interface Reply {
   data: unknown;

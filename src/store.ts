@@ -42,6 +42,9 @@ export interface Progress {
   // Downstream of a revoked decision: restore DONE when re-verification passes.
   reverify?: boolean;
   repairChecks?: string[][];
+  // Module directories a regression repair may touch: every scope up to the
+  // phase whose gate failed, since the regression can come from any commit.
+  repairScope?: string[];
   // Last committed candidate, kept so a rejected attempt can be repaired
   // instead of restarting from the base commit.
   lastCandidate?: { sha: string; names: string[]; diff: string };

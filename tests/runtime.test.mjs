@@ -206,6 +206,26 @@ test("strategic channel prefers Codex, then metered Pi, then free Pi under a spe
   assert.deepEqual(pi5.calls, ["deepseek/deepseek-v4-flash"]);
   assert.equal(reply.usage.servedModel, "deepseek/deepseek-v4-flash");
 });
+test("read tools may not escape the session workspace", async () => {
+  const { guardToolCall } = await import("../dist/runtime/pi.js");
+  const grant = { files: [], scope: ["render"], protected: [], locked: [] };
+  const ws = "/tmp/opticks-ws/worktree";
+  assert.equal(guardToolCall(grant, ws, "grep", { pattern: "x", path: "." }), undefined);
+  assert.equal(
+    guardToolCall(grant, ws, "grep", { pattern: "x", path: "render/Pass.h" }),
+    undefined,
+  );
+  for (const bad of ["..", "../..", "/mnt/g", "/etc"]) {
+    assert.match(
+      guardToolCall(grant, ws, "grep", { pattern: "x", path: bad }) ?? "",
+      /Outside workspace path/,
+    );
+    assert.match(
+      guardToolCall(grant, ws, "read", { path: bad }) ?? "",
+      /Outside workspace path/,
+    );
+  }
+});
 test("Pi SDK uses real in-memory sessions with local SSE, exposes only request_decision to engineer", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "pi-local-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

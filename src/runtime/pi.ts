@@ -62,12 +62,32 @@ function relativeTarget(workspace: string, file: unknown) {
   return rel.split(sep).join("/");
 }
 // Real-time Pi extension guard: blocks write/edit outside the write boundary.
+// Read-only tools that take a path. Their relative paths resolve against the
+// session workspace, and an escape (absolute path or "..") must never turn into
+// a repository-wide search: a runaway grep over the host drive blocks a session
+// for tens of minutes.
+const pathTools = new Set(["read", "grep", "find", "ls"]);
 export function guardToolCall(
   grant: WriteGrant,
   workspace: string,
   toolName: string,
   input: Record<string, unknown>,
 ) {
+  if (pathTools.has(toolName)) {
+    const target = input.path ?? input.file_path ?? ".";
+    if (typeof target !== "string" || !target.trim()) return undefined;
+    const abs = isAbsolute(target) ? resolve(target) : resolve(workspace, target);
+    const rel = relative(workspace, abs);
+    if (rel.startsWith("..") || isAbsolute(rel))
+      return (
+        "Outside workspace path: " +
+        target +
+        " (session workspace is " +
+        workspace +
+        ")"
+      );
+    return undefined;
+  }
   if (toolName !== "write" && toolName !== "edit") return undefined;
   const rel = relativeTarget(workspace, input.path);
   if (!rel) return "Outside workspace path: " + String(input.path ?? "");

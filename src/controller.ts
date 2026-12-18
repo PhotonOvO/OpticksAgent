@@ -544,7 +544,7 @@ export class Controller {
         writeKnowledge(j.dir, "decisions", d.id, note);
       }
       ensure(d.status === "ADOPTED" && d.advice, "No active adoption");
-      const out = parseReply(
+      let out = parseReply(
         engineerSchema,
         await this.ask(
           "engineer",
@@ -554,6 +554,28 @@ export class Controller {
           session(taskChecks),
         ),
       );
+      if (out.kind === "replan")
+        // A model that keeps proposing tasks after adoption is doing the step
+        // wrong, not failing the task: tell it so inside the same attempt.
+        out = parseReply(
+          engineerSchema,
+          await this.ask(
+            "engineer",
+            t.id,
+            models.engineering,
+            {
+              ...context(),
+              adopted: d,
+              correction:
+                "Decision " +
+                d.id +
+                " is already adopted. Replan is not accepted here: implement option " +
+                String(d.advice?.choice ?? "") +
+                " with edit/done and that option id as choice.",
+            },
+            session(taskChecks),
+          ),
+        );
       ensure(
         out.kind === "done" || out.kind === "edit",
         "Implement the adopted decision",

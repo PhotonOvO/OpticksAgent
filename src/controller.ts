@@ -167,6 +167,7 @@ export class Controller {
       grant: WriteGrant;
       checks: string[][];
       checkSeconds: number;
+      transcriptDir: string;
     }> = {},
   ) {
     const { j, s } = this,
@@ -191,6 +192,7 @@ export class Controller {
             env: this.env,
             checkSeconds: extra.checkSeconds ?? l.checkSeconds,
             maxTurns: l.sessionTurns,
+            ...(extra.transcriptDir ? { transcriptDir: extra.transcriptDir } : {}),
           }
         : {}),
     };

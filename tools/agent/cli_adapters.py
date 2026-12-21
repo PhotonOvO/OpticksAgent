@@ -77,7 +77,7 @@ class _Reply:
                 stream.write(json.dumps(dict(type="message", message=message)) + "\n")
 
 
-def _codex(stdout):
+def _codex(stdout, editing=False):
     reply = _Reply()
     for line in stdout.splitlines():
         if not line.strip():
@@ -92,6 +92,8 @@ def _codex(stdout):
             item = event.get("item")
             if not isinstance(item, dict):
                 raise ValueError("invalid Codex item")
+            if editing and item.get("type") == "file_change":
+                continue
             if item.get("type") in ("command_execution", "file_change", "mcp_tool_call",
                                     "web_search", "collab_tool_call"):
                 reply.unexpected_tool = True
@@ -136,7 +138,7 @@ def _claude(stdout):
 
 
 def ask(out: Path, runtime: str, model: str, role: str, payload: dict, *,
-        timeout: float, max_cost_usd: float, max_turns: int) -> dict:
+        timeout: float, max_cost_usd: float, max_turns: int, staging=None) -> dict:
     """Execute one call. The router owns retry, fallback and output directories."""
     if min(timeout, max_cost_usd, max_turns) <= 0:
         raise pi.BudgetExceeded(f"{role} has no remaining call budget")
@@ -154,8 +156,16 @@ def ask(out: Path, runtime: str, model: str, role: str, payload: dict, *,
            if not key.upper().startswith(excluded)}
     if runtime == "claude-code":
         env["CLAUDE_CODE_SAFE_MODE"] = "1"
+    if staging is not None:
+        if role != "engineer":
+            raise ValueError("only engineers can edit")
+        if runtime == "codex":
+            argv[argv.index("--sandbox") + 1] = "workspace-write"
+        else:
+            argv[argv.index("--tools") + 1] = "Read,Edit,Write"
+            argv.extend(["--allowedTools", "Read", "Edit", "Write"])
     with tempfile.TemporaryDirectory(prefix="opticks-agent-cli-") as cwd:
-        code = pi.run_process(argv, Path(cwd), log, timeout, stdin=prompt,
+        code = pi.run_process(argv, staging or Path(cwd), log, timeout, stdin=prompt,
                               env=env, stderr_log=err)
 
     with log.open("rb") as stream:
@@ -164,7 +174,7 @@ def ask(out: Path, runtime: str, model: str, role: str, payload: dict, *,
         raise ValueError(f"{runtime} protocol output exceeds 8 MiB")
     stdout = raw.decode("utf8", errors="replace")
     try:
-        reply = _codex(stdout) if runtime == "codex" else _claude(stdout)
+        reply = _codex(stdout, editing=staging is not None) if runtime == "codex" else _claude(stdout)
     except ValueError:
         if code == 0:
             raise
@@ -187,7 +197,49 @@ def ask(out: Path, runtime: str, model: str, role: str, payload: dict, *,
         raise ValueError(f"{runtime} did not return a completed text result")
     if len(reply.text.encode()) > 1 << 20:
         raise ValueError("response exceeds 1 MiB")
+    if staging is not None:
+        return {"summary": reply.text[:2000]}
     result = pi.json_payload(reply.text)
     if not isinstance(result, dict):
         raise ValueError(f"{runtime} response is not a JSON object")
     return result
+
+
+def edit_copy(call, root, allowed, context, payload):
+    """Run file tools on a disposable subset. Never copy the repository metadata."""
+    from tools.agent import policy
+    contract = policy.contract_of("engineer", "exact", allowed, ())
+    policy.check_changes([("M", name) for name in allowed], contract)
+    with tempfile.TemporaryDirectory(prefix="opticks-edits-") as folder:
+        staging = Path(folder).resolve()
+        original = {}
+        for name in dict.fromkeys([*allowed, *context]):
+            source = root / name
+            if (not source.resolve().is_relative_to(root.resolve()) or
+                    source.resolve() != source.absolute() or ".git" in Path(name).parts):
+                raise ValueError("unsafe staging path")
+            if source.is_file():
+                original[name] = source.read_bytes()
+                (staging / name).parent.mkdir(parents=True, exist_ok=True)
+                (staging / name).write_bytes(original[name])
+        payload.update(instructions="Edit only allowed_paths in the current directory. "
+                       "Do not delete files. Return a short summary.")
+        ask(call.out, call.runtime, call.model, "engineer", payload, staging=staging, **call.limits)
+        updates = {}
+        for path in staging.rglob("*"):
+            if path.resolve() != path or path.is_symlink():
+                raise ValueError("unexpected link in staging")
+            if path.is_dir():
+                continue
+            if not path.is_file() or path.stat().st_nlink != 1:
+                raise ValueError("invalid staged file")
+            name = path.relative_to(staging).as_posix()
+            content = path.read_bytes()
+            if original.get(name) != content:
+                updates[name] = content
+        if not all((staging / name).is_file() for name in original):
+            raise ValueError("deleted staged file")
+        policy.check_changes([("M" if n in original else "A", n) for n in updates], contract)
+        for name, content in updates.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_bytes(content)

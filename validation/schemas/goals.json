@@ -2,6 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "properties": {
+    "native_edits": {"type": "boolean"},
+    "continuous": {"type": "boolean"},
     "milestone": {
       "type": "string",
       "minLength": 1,

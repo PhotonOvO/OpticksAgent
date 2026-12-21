@@ -93,6 +93,60 @@ class MacroTest(unittest.TestCase):
             raise AssertionError("unexpected role " + str(role))
         return ask
 
+    def test_continuous_candidate_survives_repair(self):
+        doc = self.goals(continuous=True, goal={"checks": ["obs"]})
+        run = self.make(doc)
+        seen = []
+        def implement(work, out, model, task, feedback):
+            seen.append((Path(work) / "value.txt").read_text())
+            value = "partial" if len(seen) == 1 else "fixed"
+            return self.fake_implement(value)(work, out, model, task, feedback)
+        with patch.object(pi, "ask", side_effect=self.route_ask([qa_fix()])), \
+                patch.object(pi, "implement", side_effect=implement):
+            self.assertEqual(run.run(), "CONVERGED", run.ledger)
+        self.assertTrue(run.verify())
+        sealed = run.ledger["final_checks"]["obs"]
+        (self.state / sealed["folder"] / "result.json").write_text("{}")
+        with self.assertRaises(ValueError):
+            run.verify()
+        self.assertEqual(seen, ["before", "partial"])
+        self.assertEqual((self.root / "value.txt").read_text(), "before")
+
+    def test_resume_after_candidate_commit(self):
+        doc = self.goals(continuous=True, goal={"checks": ["obs"]})
+        run = self.make(doc)
+        def interrupted(*args):
+            raise KeyboardInterrupt()
+        with patch.object(pi, "ask", side_effect=self.route_ask([qa_fix()])), \
+                patch.object(pi, "implement", side_effect=self.fake_implement("fixed")), \
+                patch.object(run, "review", side_effect=interrupted):
+            with self.assertRaises(KeyboardInterrupt):
+                run.run()
+        candidate = run.ledger["goals"]["A1"]["checkpoint"]["candidate"]
+        resumed = self.make(doc, create=False)
+        with patch.object(pi, "ask", side_effect=self.route_ask([])), \
+                patch.object(pi, "implement", side_effect=AssertionError("implemented twice")):
+            self.assertEqual(resumed.run(), "CONVERGED", resumed.ledger)
+        self.assertEqual(resumed.head, candidate)
+        self.assertTrue(resumed.verify())
+
+    def test_resume_after_ref_before_ledger(self):
+        doc = self.goals(continuous=True)
+        run = self.make(doc)
+        original = run.advance_integration
+        def crash(sha):
+            original(sha)
+            raise KeyboardInterrupt()
+        with patch.object(pi, "ask", side_effect=self.route_ask([qa_fix()])), \
+                patch.object(pi, "implement", side_effect=self.fake_implement("fixed")), \
+                patch.object(run, "advance_integration", side_effect=crash):
+            with self.assertRaises(KeyboardInterrupt):
+                run.run()
+        resumed = self.make(doc, create=False)
+        with patch.object(pi, "ask", side_effect=AssertionError("unexpected model call")):
+            self.assertEqual(resumed.run(), "CONVERGED", resumed.ledger)
+        self.assertTrue(resumed.verify())
+
     def test_fix_fast_flow_converges(self):
         doc = self.goals()
         self.make(doc)

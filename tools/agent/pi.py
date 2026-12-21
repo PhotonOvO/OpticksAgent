@@ -432,7 +432,7 @@ def agent_argv(model, role_def, session):
 
 def launch(out, model, role_name, prompt, *, cwd, allowed_paths=(), test_globs=DEFAULT_TEST_GLOBS,
            write_mode=None, timeout=1800, max_turns=None, max_cost_usd=None, tier0=None,
-           graphics=None):
+           graphics=None, resume_session=None):
     """Run one bounded tool-enabled sub-agent session with the policy extension.
 
     The contract file carries the write domain for this run; the controller must
@@ -475,9 +475,27 @@ def launch(out, model, role_name, prompt, *, cwd, allowed_paths=(), test_globs=D
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise CallFailed("Pi launch timed out", "TIMEOUT")
-    code = run_process(argv, cwd, log, remaining, stdin=prompt.encode(), env=env,
-                       stderr_log=errors, monitor=lambda: _check_usage(session, max_turns, max_cost_usd))
-    usage = _check_usage(session, max_turns, max_cost_usd)
+    transcript = session
+    offset = 0
+    if resume_session is not None:
+        session = Path(resume_session)
+        offset = session.stat().st_size if session.exists() else 0
+        argv = [str(session) if arg == str(transcript) else arg for arg in argv]
+
+    def monitor():
+        if resume_session is not None:
+            # Account only for newly appended events, including interrupted calls.
+            if session.exists():
+                with session.open("rb") as stream:
+                    stream.seek(offset)
+                    transcript.write_bytes(stream.read())
+        return _check_usage(transcript, max_turns, max_cost_usd)
+
+    try:
+        code = run_process(argv, cwd, log, remaining, stdin=prompt.encode(), env=env,
+                           stderr_log=errors, monitor=monitor)
+    finally:
+        usage = monitor()
     _check_exit(code, log, errors)
     return dict(role=role_name, session=str(session), log=str(log), usage=usage)
 

@@ -204,7 +204,13 @@ def main():
                     exe = pi.cli_command(runtime)[-1]
                 except pi.CallFailed:
                     exe = "unavailable"
-                labels.append(f"{runtime}/{target['model']} ({exe})")
+                mode = "json"
+                if name == "engineer" and doc.get("engineer_mode", "tools") == "tools":
+                    if runtime == config["runtime"] == "pi":
+                        mode = "pi-tools"
+                    elif runtime != "pi" and doc.get("native_edits"):
+                        mode = "native-copy"
+                labels.append(f"{runtime}/{target['model']} ({exe}) [{mode}]")
             print(name + ": " + " -> ".join(labels))
     except (OSError, ValueError) as exc:
         parser.error(str(exc))

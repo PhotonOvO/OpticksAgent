@@ -6,6 +6,8 @@ OpticksAgent 的 Macro 控制器执行一份冻结的 Goal 清单。默认使用
 
 ---
 
+[图形研发路线图](roadmap/agent/graphics-engineering-roadmap.md) · [连续执行、设备与评测操作手册](roadmap/agent/continuous-runbook.md)
+
 ## 1. 前置条件
 
 - Python 3.10+、Git

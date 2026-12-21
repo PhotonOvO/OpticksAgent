@@ -1,0 +1,18 @@
+{
+  "checks": {
+    "build.opticks": {
+      "platform": "win32",
+      "timeout": 3600,
+      "requires": ["CMakeLists.txt", "tools/viewer/Viewer.cpp"],
+      "steps": [
+        ["cmake", "-S", "{root}", "-B", "{out}/build", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Debug", "-DBUILD_TESTING=ON"],
+        ["cmake", "--build", "{out}/build", "--parallel", "6", "--target", "all", "MGIPViewer", "MGIPNative"],
+        ["ctest", "--test-dir", "{out}/build", "--no-tests=error", "--output-on-failure"]
+      ],
+      "outputs": ["build/CMakeCache.txt", "build/MGIPViewer.exe"]
+    },
+    "architecture.pass_boundary": {
+      "steps": [["{python}", "-B", "tools/check_pass_boundary.py", "--root", "."]]
+    }
+  }
+}

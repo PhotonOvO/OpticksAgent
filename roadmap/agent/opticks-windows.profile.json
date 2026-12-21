@@ -1,0 +1,26 @@
+{
+  "milestone": "Opticks-Renderer",
+  "authorized": false,
+  "continuous": true,
+  "base": "HEAD",
+  "model": "openai/gpt-5.4",
+  "review_model": "openai/gpt-5.4",
+  "engineer_mode": "tools",
+  "goals": [{
+    "id": "R01",
+    "title": "Pass boundary",
+    "spec": "Preserve independent renderer contracts. Do not change the baseline.",
+    "acceptance": ["architecture.pass_boundary"],
+    "checks": ["architecture.pass_boundary"],
+    "dependencies": [],
+    "allowed_paths": ["src/render/graph/PassBindings.h"],
+    "context": ["src/render/renderer/IRenderer.h"],
+    "test_globs": ["tests/agent_cases/test_*.py"],
+    "priority": 1,
+    "max_repairs": 4,
+    "max_test_revisions": 1
+  }],
+  "milestone_checks": ["architecture.pass_boundary"],
+  "budget": {"max_seconds": 14400, "max_cost_usd": 20, "max_tasks": 40,
+             "max_no_progress": 3, "min_free_gb": 10}
+}

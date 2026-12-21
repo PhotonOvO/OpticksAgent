@@ -216,7 +216,8 @@ def collect(state):
         gid = goal.get("id")
         entry = ledger_goals.get(gid)
         entry = entry if isinstance(entry, dict) else {}
-        goals.append(dict(id=gid, title=goal.get("title", ""), spec=goal.get("spec", ""),
+        goals.append(dict(id=gid, checkpoint=entry.get("checkpoint"), repair_count=entry.get("repair_count"),
+                          title=goal.get("title", ""), spec=goal.get("spec", ""),
                           status=entry.get("status", "PENDING"),
                           reason=entry.get("reason", ""),
                           test_sha=entry.get("test_sha"),
@@ -303,6 +304,9 @@ def _goal_rows(goals):
         evidence = g.get("evidence") or {}
         checks = "; ".join(f"{k}={v.get('status') if isinstance(v, dict) else v}"
                            for k, v in evidence.items()) or "-"
+        if g.get("checkpoint"):
+            checks += " | candidate " + str(g["checkpoint"].get("candidate", ""))[:12]
+            checks += " | implementations " + str(g.get("repair_count"))
         rows.append(
             f"<tr><td><code>{_e(g['id'])}</code></td>"
             f"<td><span class='st {_e(g['status'])}'>{_e(g['status'])}</span></td>"

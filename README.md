@@ -1,8 +1,29 @@
-# OpticksAgent V3 · TypeScript
+# OpticksAgent
+
+在 Pi TUI 中提交独立后台任务，关闭终端后由本地 Pi Durable Host 继续执行。回到同一工作树打开 Pi，即可查看任务进度和回答。
+
+## Pi TUI 快速开始
+
+需要 Node.js 24 和已安装的 Pi。在仓库根目录安装本地扩展依赖，第一次进入时由你决定是否信任项目。
+
+~~~powershell
+npm ci --prefix packages/pi-opticks --omit=dev --ignore-scripts
+pi
+~~~
+
+在 Pi 中输入 `/bg-check 30` 可离线检查后台存活。收到提交提示后关闭终端，重新打开 Pi，用 `/tasks` 查看进度，或用 `/report` 查看最新结果。
+
+通过 `/login openai` 授权 ChatGPT 套餐后，可以使用 `/bg 给出排查 TAA 拖影的三个对照实验`。后台问答使用 GPT-6.3 Astra，只接收本次提交的文字，可读取宿主时钟。工程文件修改、构建和独立验收仍由下方的 V3 CLI 承担。
+
+<p align="center"><img src="docs/OpticksAgent.svg" width="520" alt="OpticksAgent 的 Pi 原生终端、后台宿主、模型与持久化架构"></p>
+
+[使用指南](packages/pi-opticks/README.md) · [验收记录](packages/pi-opticks/Acceptance.md) · [架构说明](docs/Architecture.md)
+
+## V3 工程控制器
 
 从一份已经讨论过的任务清单出发，控制器按依赖执行，遇到设计分歧时比较候选方案，保留落选理由。阶段通过后，若下一阶段已授权，自动继续。
 
-当前为 **3.0.0-alpha.2**。单一 npm 包，Node.js 24、Git 和 TypeScript。Pi SDK 承载全部会话：实施、独立审查、方案裁决与阶段审查；示例的 `gpt-6.3-astra` 战略通道可由 Pi 的 Gemini 模型替代（`models.strategic` 接受 `gpt-6.3-astra` 或 `gemini/gemini-*`，只有前者走 Codex CLI）。状态和证据由 TypeScript 控制器管理。源工程只读，结果保留在隔离的 Git 仓库。未实现旧版状态迁移。
+控制器版本为 **3.0.0-alpha.2**，使用独立的 npm 依赖和运行目录。Pi SDK 与可选 Codex CLI 执行已批准的计划。工程源目录只读，候选保留在隔离的 Git 仓库中。TUI 的任务库和控制器的 Journal 各自独立。
 
 本版 V3 升级包含：
 

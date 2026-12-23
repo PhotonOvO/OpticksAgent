@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 350 409" width="700" height="818"
+  font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif"
+  font-weight="400" text-anchor="middle" fill="#0d0d0d" role="img" aria-labelledby="title desc">
+  <title id="title">OpticksAgent · Pi Native TUI and Durable Host</title>
+  <desc id="desc">The Pi extension submits and observes background tasks over local IPC. A detached host runs Pi Durable with SQLite storage. Model requests use Pi AI with ChatGPT OAuth. The local health check runs offline.</desc>
+  <rect width="350" height="409" fill="white"/>
+  <rect x="5" y="5" width="340" height="47" rx="4" stroke="#64748b" fill="#64748b" fill-opacity=".06"/>
+  <text x="175" y="23" font-size="12" font-weight="600">OpticksAgent</text>
+  <text x="175" y="39" font-size="9.5">Pi Native TUI · Background Tasks</text>
+  <path d="M175 52 V63" stroke="#0d0d0d" opacity=".5" fill="none"/>
+  <rect x="5" y="63" width="340" height="27" rx="4" stroke="#64748b" fill="#64748b" fill-opacity=".06"/>
+  <text x="175" y="80" font-size="11">Pi Extension · Commands &amp; Widgets</text>
+  <path d="M175 90 V114 M60 114 V102 H290 V114" stroke="#0d0d0d" opacity=".5" fill="none"/>
+  <rect x="5" y="114" width="110" height="47" rx="4" stroke="#3b82f6" fill="#3b82f6" fill-opacity=".06"/>
+  <text x="60" y="132" font-size="10" font-weight="600" fill="#3b82f6">Submit</text>
+  <text x="60" y="149" font-size="9.5">/bg · /bg-check</text>
+  <rect x="120" y="114" width="110" height="47" rx="4" stroke="#0d9488" fill="#0d9488" fill-opacity=".06"/>
+  <text x="175" y="132" font-size="10" font-weight="600" fill="#0d9488">Monitor</text>
+  <text x="175" y="149" font-size="9.5">/tasks</text>
+  <rect x="235" y="114" width="110" height="47" rx="4" stroke="#8b5cf6" fill="#8b5cf6" fill-opacity=".06"/>
+  <text x="290" y="132" font-size="10" font-weight="600" fill="#8b5cf6">Results</text>
+  <text x="290" y="149" font-size="9.5">/report</text>
+  <path d="M60 161 V174 H290 V161 M175 161 V186" stroke="#0d0d0d" opacity=".5" fill="none"/>
+  <rect x="5" y="186" width="340" height="65" rx="5" stroke="#3b82f6" fill="#3b82f6" fill-opacity=".05"/>
+  <text x="175" y="204" font-size="12" font-weight="600" fill="#3b82f6">Durable Host</text>
+  <rect x="13" y="212" width="104" height="14" rx="2" stroke="#3b82f6" stroke-opacity=".4" fill="none"/>
+  <text x="65" y="222" font-size="9">Local IPC</text>
+  <rect x="123" y="212" width="104" height="14" rx="2" stroke="#3b82f6" stroke-opacity=".4" fill="none"/>
+  <text x="175" y="222" font-size="9">Project Scope</text>
+  <rect x="233" y="212" width="104" height="14" rx="2" stroke="#3b82f6" stroke-opacity=".4" fill="none"/>
+  <text x="285" y="222" font-size="9">Single Writer</text>
+  <rect x="13" y="229" width="104" height="14" rx="2" stroke="#3b82f6" stroke-opacity=".4" fill="none"/>
+  <text x="65" y="239" font-size="9">Request IDs</text>
+  <rect x="123" y="229" width="104" height="14" rx="2" stroke="#3b82f6" stroke-opacity=".4" fill="none"/>
+  <text x="175" y="239" font-size="9">Host Clock</text>
+  <rect x="233" y="229" width="104" height="14" rx="2" stroke="#3b82f6" stroke-opacity=".4" fill="none"/>
+  <text x="285" y="239" font-size="9">Idle Shutdown</text>
+  <path d="M175 251 V264" stroke="#0d0d0d" opacity=".5" fill="none"/>
+  <rect x="5" y="264" width="340" height="65" rx="5" stroke="#0d9488" fill="#0d9488" fill-opacity=".05"/>
+  <text x="175" y="282" font-size="12" font-weight="600" fill="#0d9488">Pi Durable Harness</text>
+  <rect x="13" y="290" width="104" height="14" rx="2" stroke="#0d9488" stroke-opacity=".4" fill="none"/>
+  <text x="65" y="300" font-size="9">Conversations</text>
+  <rect x="123" y="290" width="104" height="14" rx="2" stroke="#0d9488" stroke-opacity=".4" fill="none"/>
+  <text x="175" y="300" font-size="9">Submissions</text>
+  <rect x="233" y="290" width="104" height="14" rx="2" stroke="#0d9488" stroke-opacity=".4" fill="none"/>
+  <text x="285" y="300" font-size="9">Tasks</text>
+  <rect x="13" y="307" width="104" height="14" rx="2" stroke="#0d9488" stroke-opacity=".4" fill="none"/>
+  <text x="65" y="317" font-size="9">Documents</text>
+  <rect x="123" y="307" width="104" height="14" rx="2" stroke="#0d9488" stroke-opacity=".4" fill="none"/>
+  <text x="175" y="317" font-size="9">Checkpoints</text>
+  <rect x="233" y="307" width="104" height="14" rx="2" stroke="#0d9488" stroke-opacity=".4" fill="none"/>
+  <text x="285" y="317" font-size="9">Recovery</text>
+  <path d="M175 329 V342 M88 355 V342 H262 V355" stroke="#0d0d0d" opacity=".5" fill="none"/>
+  <rect x="5" y="355" width="166" height="48" rx="4" stroke="#64748b" fill="#64748b" fill-opacity=".06"/>
+  <rect x="179" y="355" width="166" height="48" rx="4" stroke="#64748b" fill="#64748b" fill-opacity=".06"/>
+  <text x="88" y="374" font-size="10.5" font-weight="600">Pi AI · GPT-6.3 Astra</text>
+  <text x="88" y="391" font-size="9.5">ChatGPT OAuth</text>
+  <text x="262" y="374" font-size="10.5" font-weight="600">SQLite Storage</text>
+  <text x="262" y="391" font-size="9.5">State · History · Results</text>
+</svg>

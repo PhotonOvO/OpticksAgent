@@ -1,10 +1,10 @@
 # V3 验收记录与后续清单
 
-本版从空目录建立标准单包工程。沿用此前的 V3 产品目标，技术方案改为单个 TypeScript 控制器。未移植旧 Python 数据库或复用旧项目的通过标记。**本包的 25 项自动化测试与旧清单 T01–T17 没有一一对应关系。**
+Pi TUI 和 Durable Host 的测试单独记录在[终端验收记录](../packages/pi-opticks/Acceptance.md)。
 
 ## 已覆盖的自动化验收
 
-在 Node.js 24 环境运行 `npm test`。26 项通过，0 项跳过。测试文件位于 tests 目录。
+根目录运行 `npm test`。Windows 与 Node.js 24 环境下共 33 项，32 项通过，1 项 Codex 替身进程测试按平台跳过。各项覆盖范围以 tests 目录为准。
 
 | 场景 | 已验证的结论 |
 |---|---|

@@ -1,4 +1,21 @@
-# 从共识到阶段验收
+# OpticksAgent 架构
+
+## Pi Native TUI
+
+![Pi TUI 与 Durable Host](OpticksAgent.svg)
+
+[本地包](../packages/pi-opticks) 按工作树连接独立的后台进程。扩展只负责提交、查询和展示。宿主通过本地 IPC 接收请求，按请求 ID 去重，使用单写者锁和 Pi Durable 的 SQLite 存储。操作系统进程与终端分离，任务暂停等待由 Durable 管理。
+
+| 文件 | 主要职责 |
+| --- | --- |
+| extension.ts | 注册 /bg、/bg-check、/tasks、/report，重新连接后展示摘要 |
+| ipc.mjs | 工作树定位、宿主启动、命名管道或 Unix 域套接字通信 |
+| host.mjs | 写入互斥、串行处理请求、空闲退出 |
+| durable.mjs | 订阅认证、任务调度、会话、工具调用和结果查询 |
+
+订阅后台问答和以下 V3 工程任务是独立的执行路径。V3 仍负责工作树隔离、验收与集成。
+
+## V3 工程控制器
 
 ## 代码边界
 
@@ -7,7 +24,7 @@
 | src/domain.ts | Zod 合同、图校验、候选排序、否决规则、写入边界（`WriteGrant`/保护区/模块域）、受控 replan 校验和运行故障分类 |
 | src/controller.ts | 确定性调度、预算预扣、原生 Agent 会话、取证、验收、修复、Git 集成恢复和受控 replan |
 | src/runtime/pi.ts | Pi Coding Agent SDK 会话：Engineer 原生工具会话（read/edit/write/grep/run_check/request_decision）与 Pi Extension 实时写拦截；审查和旧式单轮兼容 |
-| src/runtime/codex.ts | 仅当 `models.strategic = gpt-6.3-astra` 时使用：以 `--sandbox read-only` 启动 Codex CLI，逐条解析 JSONL（只接受 `phase=final_answer` 的 agent_message）和结构化结果 |
+| src/runtime/codex.ts | 按模型路由到 Codex CLI。工程师需要隔离工作树，其他角色只读。校验 JSONL 和最终结构化结果 |
 | src/runtime/live.ts | 将角色绑定到通道。替换终端时保持 Request / Reply 边界 |
 | src/routing.ts | 预算感知路由：Codex 配额失败冷却、网关 `/spend/logs` 查询计量模型当日花费、超过上限降级到免费 Pi 模型，并在 usage 里记录实际服务模型 |
 | src/knowledge.ts | 结构化经验：带适用条件的决策/失败 Markdown、写出与按任务过滤 |
@@ -15,7 +32,7 @@
 | src/workspace.ts | 隔离副本（独立或共享对象库）、复用 Worktree、写入边界终审、环境变量构建、命令超时和 Git 引用更新 |
 | src/cli.ts | 人工入口、审阅与交付；`status` 摘要含 `repairs`（`resolved` 标记已解决）与 `stopped`（最后停止状态与原因） |
 
-Pi 提供会话、工具和供应商接入，TypeScript 控制器持有跨会话状态。没有 Python 控制器、服务进程、消息队列或多包构建。默认只对同一任务运行一个实施会话。方案竞争发生在同一问题的设计空间内。
+Pi 提供会话、工具和供应商接入，TypeScript 控制器持有跨会话状态。V3 CLI 独立运行，不依赖后台宿主。默认只对同一任务运行一个实施会话。方案竞争发生在同一问题的设计空间内。
 
 ## 执行顺序
 

@@ -28,7 +28,6 @@ import {
   Journal,
   verifyPlanEvolution,
   type State,
-  type Decision,
 } from "./store.js";
 import {
   applicableLessons,

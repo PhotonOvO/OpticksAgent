@@ -8,9 +8,7 @@ import {
   engineerSchema,
   reviewSchema,
   ensure,
-  isOperational,
   operational,
-  parseReply,
   type Runtime,
   type Request,
   type Reply,
@@ -78,8 +76,7 @@ export function parseStream(
         );
     }
   }
-  if (!ended || !result)
-    throw operational("format", "Incomplete Codex turn");
+  if (!ended || !result) throw operational("format", "Incomplete Codex turn");
   let data: unknown;
   try {
     data = JSON.parse(result);
@@ -97,28 +94,26 @@ export class CodexRuntime implements Runtime {
         r.model === "gpt-6.3-astra",
       "Codex route rejected",
     );
-    const dir = mkdtempSync(join(tmpdir(), "opticks-codex-"));
     const workspace =
       r.workspace && existsSync(r.workspace) ? r.workspace : undefined;
     if (engineer) ensure(workspace, "Codex engineer needs a worktree");
+    const dir = mkdtempSync(join(tmpdir(), "opticks-codex-"));
     const cwd = workspace ?? dir;
     try {
       const schema = join(dir, "response.json");
-      const output = z.toJSONSchema(
-        r.role === "judge"
-          ? adviceSchema
-          : r.role === "phase" || r.role === "review"
-            ? reviewSchema
-            : engineerSchema,
-      );
-      writeFileSync(
-        schema,
-        JSON.stringify(output, (k, v) =>
-          ["$schema", "minLength", "maxLength", "pattern"].includes(k)
-            ? undefined
-            : v,
-        ),
-      );
+      if (!engineer) {
+        const output = z.toJSONSchema(
+          r.role === "judge" ? adviceSchema : reviewSchema,
+        );
+        writeFileSync(
+          schema,
+          JSON.stringify(output, (k, v) =>
+            ["$schema", "minLength", "maxLength", "pattern"].includes(k)
+              ? undefined
+              : v,
+          ),
+        );
+      }
       const instructions = engineer
         ? "You are a native coding agent working inside an isolated Git worktree (the current working directory). Use your shell and patch tools to explore and edit files inside the workspace. Protected paths, acceptance tests and files outside the authorized write boundary listed in the request's grant are rejected by the host after you finish, so only touch paths in grant.files or grant.scope. Run the task's acceptance checks yourself and self-repair until they pass. If decisionRequired or a material design fork arises, finish with a decision proposal object instead of editing. Finish with a single final JSON object that matches the supplied output schema exactly. A decision proposal is {\"kind\":\"decision\",\"question\":string,\"options\":[{\"id\",\"name\",\"design\",\"tradeoff\",\"revert\",\"violations\":[string],\"scores\":[six numbers 0-5 or null]}]}; a finished edit is {\"kind\":\"done\",\"choice\":string|null,\"summary\":string}."
         : r.role === "judge"

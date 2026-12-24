@@ -1,5 +1,22 @@
 # Pi Durable 验收记录
 
+## Windows RenderDoc 真实回放
+
+2026-12-24 在 NVIDIA GeForce RTX 5060 Ti、Windows、RenderDoc 1.43、rdc-cli 0.6.1、Pi 及 Durable 1.11.0 上验证。外部工程为 Opticks 92620ef，使用已有 out/win Debug 渲染库。场景为 CornellBox，Mobile Vulkan，960×540。外部工程和设备设置未修改。
+
+原始 MGIPViewer 通过 CPU 回读显示，按呈现帧序号抓取在目标退出时未得到文件。另在工程外复制 tools/viewer/Viewer.cpp，按原 Ninja 参数编译链接。首次 poll 成功后通过 RenderDoc App API 开始抓取，重新提交相同场景，在第二次 poll 完成时结束抓取。由 rdc capture 启动临时程序，得到 4,114,486 字节的诊断帧。运行时报告缺少 lilienstein_4k.ktx2，本次不验收环境光或画质。
+
+- 独立使用具名 rdc 会话复核 info、passes、draws、pipeline 35、events 和 counters。文件 SHA-256 为 62caa89dc69702a6943e6612806f46b9b0e9d802d6eaa96bdfc33a7ca58731bf。
+- npm run test:gpu 在真实 ConPTY 中提交 /gpu，关闭终端，确认同一 Host 完成，重开 Pi 查看 /report 和 /trace。149 个事件、13 个 Pass、51 个 Draw、7 个 Dispatch，E35 为 TriangleList、PSO 331。64 个 GPU Duration 样本中，E332 对应 vkCmdCopyImageToBuffer。事件编号并不连续。
+- npm test 覆盖异常关闭清理、计时单位、缺失能力、文件变化、按任务去重、重开数据库后给指定会话附加证据及工具调用。模型部分使用离线替身。未验证其他 GPU 厂商、其他 API 或跨进程设备互斥。
+
+### 事件详查、预设抓帧与模型实测
+
+- 一次 Pi 原生 Astra 订阅任务成功调用 capture_overview、capture_pipeline、capture_duration，返回首绘 E35、PSO 331、E332 拷贝 141.312 微秒，并指出无法据此确认 Shader 瓶颈。只发送帧摘要，新增反射工具未做在线模型测试。
+- /gpu-event 指定 E294 ps，得到 TriangleList、图形管线 620、fragmentHdrMain 入口、12 条绑定记录、PS Invocations 518400 和 VS Invocations 3。首个颜色目标与独立 rdc rt 294 导出的 PNG 哈希一致。资源 189 导出 4 MiB，纹理 639 成功导出。源码输出为空，记录 SOURCE_UNAVAILABLE。
+- 在同一环境以独立预设启动上述显式抓帧 Viewer，自动采集、回放并与首份 Capture 对照。两份 SHA-256 不同，149 个事件、13 个 Pass、51 次绘制、7 次派发一致。最高回放样本均为 E332。不能用该结果确认画质或性能改善。
+- 真实 Pi ConPTY 在 OPTICKS_TEST_EVENT 设置为 294 ps rt 时验证终端关闭后事件回放、重新连接和 /gpu-diff 展示。预设变更、重复启动保护与空源码处理有隔离测试。
+
 ## 角色、模型路由和执行轨迹
 
 在 packages/pi-opticks 目录复测。以下测试均离线执行。

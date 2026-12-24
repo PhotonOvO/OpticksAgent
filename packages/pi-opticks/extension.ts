@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import type {
   ExtensionAPI,
@@ -6,6 +7,7 @@ import type {
 import { request } from "./ipc.mjs";
 
 type Row = {
+  gpu?: boolean;
   id: string;
   status: string;
   title: string;
@@ -35,7 +37,7 @@ function describe(r: Row) {
       return "启动中";
     case "running":
       return (
-        (r.profile?.selected ?? "astra") +
+        (r.gpu ? "RenderDoc" : (r.profile?.selected ?? "astra")) +
         " 运行中 " +
         Math.max(0, seconds) +
         "s"
@@ -43,6 +45,8 @@ function describe(r: Row) {
     case "done":
       return "已完成";
     default:
+      if (r.error === "RDC_NOT_CONFIGURED")
+        return "请在 Windows 启动 Pi 前设置 OPTICKS_RDC_EXE 为 rdc.exe 的绝对路径";
       return "失败 " + line(r.error ?? "");
   }
 }
@@ -55,6 +59,14 @@ const label = (r: Row) =>
   line(r.title);
 function explain(e: unknown) {
   const code = e instanceof Error ? e.message : "";
+  if (code === "BAD_PRESET")
+    return "请配置 OPTICKS_CAPTURE_PRESETS 并选择有效的本地抓帧预设。";
+  if (code === "INCOMPATIBLE") return "仅支持同一适配器和图形 API 的对比。";
+  if (code === "BAD_EVENT")
+    return "用法 /gpu-event 编号 EID [ps|vs|cs] [rt] [texture=ID] [buffer=ID] [source]";
+  if (code === "BAD_CAPTURE") return "请选择本地可信的 .rdc 文件。";
+  if (code === "NO_CAPTURE")
+    return "请指定已完成的 /gpu 任务唯一编号，需使用 graphics 角色。";
   if (code === "BAD_PROFILE") return "未知角色或模型，请用 /profiles 查看。";
   if (code === "PAID_DISABLED") return "Neon 未获计量授权。";
   if (code === "GATEWAY_DISABLED")
@@ -242,26 +254,81 @@ export default function opticks(pi: ExtensionAPI) {
       ctx.ui.notify(explain(e), "error");
     }
   }
+  pi.registerCommand("gpu-grab", {
+    description: "启动本地预设并抓帧 · /gpu-grab 预设名",
+    handler: async (args, ctx) => {
+      const preset = args.trim();
+      if (!preset) return ctx.ui.notify("用法 /gpu-grab 预设名", "info");
+      await submit(ctx, "RenderDoc · " + preset, 0, false, { preset });
+    },
+  });
+  pi.registerCommand("gpu-diff", {
+    description: "比较两份本地回放摘要",
+    handler: async (args, ctx) => {
+      const ids = args.trim().split(/\s+/);
+      if (ids.length !== 2)
+        return ctx.ui.notify("用法 /gpu-diff 编号A 编号B", "info");
+      try {
+        const { item } = await request(ctx.cwd, {
+          op: "gpu-diff",
+          left: ids[0],
+          right: ids[1],
+        });
+        ctx.ui.notify(clean(item.result), "info");
+      } catch (e) {
+        ctx.ui.notify(explain(e), "warning");
+      }
+    },
+  });
+  pi.registerCommand("gpu-event", {
+    description:
+      "本地 EID 详查与导出 · /gpu-event 编号 EID [ps|vs|cs] [rt] [texture=ID] [buffer=ID] [source]",
+    handler: async (args, ctx) => {
+      const [capture, ...rest] = args.trim().split(/\s+/);
+      if (!capture || !rest.length)
+        return ctx.ui.notify(explain(Error("BAD_EVENT")), "info");
+      await submit(ctx, "RenderDoc · E" + rest[0], 0, false, {
+        profile: "graphics",
+        capture,
+        event: rest.join(" "),
+      });
+    },
+  });
+  pi.registerCommand("gpu", {
+    description: "本地 RenderDoc 回放 · /gpu 文件.rdc",
+    handler: async (args, ctx) => {
+      const file = args.trim().replace(/^"(.*)"$/, "$1");
+      if (!file)
+        return ctx.ui.notify(
+          "用法 /gpu 文件.rdc（仅打开可信文件，不调用模型）",
+          "info",
+        );
+      await submit(ctx, "RenderDoc · GPU Capture", 0, false, {
+        file: resolve(ctx.cwd, file),
+      });
+    },
+  });
   pi.registerCommand("bg", {
     description:
-      "后台任务 · /bg [--profile 角色] [--model 模型] [--after 秒] 需求",
+      "后台任务 · /bg [--capture 编号] [--profile 角色] [--model 模型] [--after 秒] 需求",
     handler: async (args, ctx) => {
       let text = args.trim();
       const options: Record<string, string> = {};
       while (text.startsWith("--")) {
-        const match = /^--(profile|model|after)\s+(\S+)\s+/.exec(text);
+        const match = /^--(profile|model|after|capture)\s+(\S+)\s+/.exec(text);
         if (
           !match ||
           Object.hasOwn(options, match[1]) ||
           (match[1] === "after" && !/^\d+$/.test(match[2]))
         )
           return ctx.ui.notify(
-            "用法 /bg [--profile 角色] [--model 模型] [--after 秒] 需求。参考 /profiles。",
+            "用法 /bg [--capture 编号] [--profile 角色] [--model 模型] [--after 秒] 需求。参考 /profiles。",
             "info",
           );
         options[match[1]] = match[2];
         text = text.slice(match[0].length);
       }
+      if (options.capture) options.profile ??= "graphics";
       const { after, ...choice } = options;
       await submit(ctx, text, Number(after ?? 0), false, choice);
     },

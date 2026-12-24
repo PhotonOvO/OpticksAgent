@@ -1,10 +1,10 @@
 # OpticksAgent · Pi TUI 与 Durable Host
 
-Pi Native TUI 提交后台文本任务，Pi Durable 管理会话和恢复。只发送本次提交的文字、角色指令和授权工具结果。没有前台历史、工程文件、Shell 或设备访问权限。
+Pi Native TUI 提交后台任务，Pi Durable 管理会话和恢复。RenderDoc 抓帧和回放在本地执行。模型只接收提交的文字、角色指令和授权工具结果，无法直接启动程序或访问工程文件。
 
 ## 使用
 
-本工作树的 .pi/settings.json 已登记相对路径的 Pi Package。新检出后在项目根目录使用 Node 24 安装依赖。运行实验需要自己的 Pi OpenAI 订阅授权。
+本工作树的 .pi/settings.json 已登记相对路径的 Pi Package。新检出后在项目根目录使用 Node 24 安装依赖。使用 Astra 需要 Pi OpenAI 订阅授权，本地 RenderDoc 命令无需模型登录。
 
 ~~~powershell
 npm ci --prefix packages/pi-opticks --omit=dev --ignore-scripts
@@ -18,11 +18,82 @@ pi
 | /bg-check 30 | 离线延迟 30 秒，返回实际唤醒时间和宿主 PID |
 | /bg 给出排查 TAA 拖影的三个对照实验 | 使用订阅模型 GPT-6.3 Astra 后台回答 |
 | /bg --after 45 请调用 host_clock 并返回 UTC 时间 | 延迟 45 秒再发起模型请求 |
+| /gpu 文件.rdc | 本地回放可信的 Capture |
+| /gpu-grab 预设名 | 启动预设应用并抓帧 |
+| /gpu-event 编号 EID | 详查指定事件 |
+| /gpu-diff 编号A 编号B | 对比两份回放摘要 |
+| /bg --capture 编号 问题 | 授权模型读取指定回放的结构化摘要 |
 | /tasks | 查看最近 25 个任务以及较早的活动任务 |
 | /report | 查看最新任务 |
 | /report 任务编号 | 查看指定结果，接受唯一前缀 |
 
 看到“已交给后台”才代表提交已经持久化。已有任务时，输入框上方显示进度或最近结果的摘要，长结果通过 /report 查看。状态刷新间隔约 1.5 秒。任务按 Git 工作树根目录区分，非 Git 项目按启动目录区分。使用同一用户、同一工作树和相同数据目录重新打开即可找回。
+
+## RenderDoc
+
+在装有 RenderDoc 和 rdc-cli 的 Windows 上，先用 PowerShell 检查 Python 回放模块和 Vulkan 层，然后在同一窗口启动 Pi。Host 仅接受显式设置的本地 rdc.exe 绝对路径。旧 Host 要等空闲退出后才会继承新环境。
+
+~~~powershell
+rdc doctor
+$env:OPTICKS_RDC_EXE = (Get-Command rdc.exe).Source
+pi
+~~~
+
+只打开可信的本机文件。/gpu 会触发真实 GPU 回放，无需模型凭据。相对路径以 Pi 当前目录为准，支持带空格的路径。以下编号替换成 /tasks 中对应的唯一前缀。
+
+~~~text
+/gpu "captures/Cornell Box.rdc"
+/tasks
+/report 1234abcd
+/trace 1234abcd
+/bg --capture 1234abcd 结合 EID 判断最慢事件是绘制、计算还是拷贝，列出还需要的测量
+~~~
+
+最后一条才会调用模型，自动选择 graphics。可同时加 --model。会话可读取摘要、标记名、事件编号和指纹，提交前确认允许向所选服务分享。原始文件和本地路径不作为工具结果发送。不要在问题中粘贴敏感路径。未附加 capture 的 graphics 仍只有时钟和显存估算工具。
+
+| 附加工具 | 本次回放快照 |
+| --- | --- |
+| capture_overview | API、事件统计、文件指纹、缺失能力 |
+| capture_passes | 前 128 个 Pass，含事件范围、Draw 和 Dispatch 计数 |
+| capture_draws | 前 64 个 Draw |
+| capture_pipeline | 默认首个 Draw，事件任务取指定 EID 的拓扑及管线 ID |
+| capture_duration | RenderDoc 回放中 GPU Duration 最高的 10 个事件，原始单位秒，报告转成微秒 |
+| capture_bindings | 指定事件最多 128 条阶段、集合、槽位和名称 |
+| capture_shader | 指定阶段的入口、Shader ID、输入、输出和常量缓冲反射 |
+| capture_invocations | 指定事件可用的绝对调用次数，最多 24 行 |
+
+### 查看具体事件
+
+~~~text
+/gpu-event 1234abcd 294 ps rt
+/gpu-event 1234abcd 294 ps source texture=639 buffer=189
+/report 事件任务编号
+/bg --capture 事件任务编号 结合绑定表和反射解释该事件，并列出仍需验证的假设
+/gpu-diff 任务编号A 任务编号B
+~~~
+
+编号和资源 ID 仅为示例。EID 不连续，从回放报告选取。/gpu-event 会核对原帧 SHA-256 并重新回放，产生单独的任务编号。反射阶段可选 vs、ps、cs、gs、hs、ds。rt 导出首个颜色目标，texture 和 buffer 按资源 ID 导出，不是绑定槽号。source 需要同时指定阶段和捕获内可用的调试源码。资源导出限制为 64 MiB，纹理最多 16,777,216 像素。空文件不算成功。导出路径只显示在本地 /report。提交事件任务给模型会共享绑定名和反射摘要，不提供本地路径、图片、二进制或源码。/gpu-diff 仅比较相同适配器和 API 下已记录的有序 Pass 结构，列出各自的最高耗时事件，不比较画质或给出性能验收结论。
+
+### 使用本地抓帧预设
+
+在工作树外创建受信任的 JSON 文件。只登记允许启动并在抓帧后退出的程序，参数不要放凭据。示例中的路径和帧号需按实际应用填写。
+
+~~~json
+{
+  "demo": {
+    "exe": "D:/Demo/viewer.exe",
+    "cwd": "D:/Demo",
+    "args": ["scene.gltf"],
+    "frame": 30
+  }
+}
+~~~
+
+在启动 Pi 前设置 OPTICKS_CAPTURE_PRESETS 为该 JSON 文件的绝对路径，同时设置 OPTICKS_RDC_EXE。执行 /gpu-grab demo 后由 Host 调用 rdc capture，自动回放并在 /report 显示路径。CLI 等待抓帧 60 秒。提交后如果预设内容发生变化，任务停止。应用启动后若意外中断且没有写入完成记录，恢复时返回 RDC_CAPTURE_INTERRUPTED，先检查残留进程和文件再决定是否发起新任务。
+
+/gpu 处理已有 .rdc。普通呈现程序可用 RenderDoc UI 抓帧，离屏工作负载可能需要显式 StartFrameCapture 和 EndFrameCapture。按任务 UUID 隔离 rdc 会话，在同一 Host 中串行回放。文件大小或修改时间变化、回放前后摘要不同会拒绝结果。每个 CLI 调用限 90 秒和 16 MiB 输出。缺少可选数据会显示 UNAVAILABLE，不能按零耗时解释。诊断采样不能替代固定设备、负载和画质的正式计时。
+
+在本包目录安装开发依赖后，可设置 OPTICKS_TEST_RDC 为可信且有绘制和 GPU Duration 的本地文件绝对路径，运行 npm run test:gpu。测试在独立状态目录中启动真实 Pi，关闭终端后等待同一个 Host 完成回放，再开 Pi 查看报告和轨迹，不调用在线模型。另设 OPTICKS_TEST_EVENT 为有效的事件参数（如 294 ps rt）可复测终端事件详查和对比。
 
 ## 角色与调度
 

@@ -15,6 +15,8 @@ pi
 
 通过 `/login openai` 授权 ChatGPT 套餐后，可以使用 `/bg 给出排查 TAA 拖影的三个对照实验`。默认使用 GPT-6.3 Astra。用 `/profiles` 查看角色，`/bg --profile graphics 分析 TAA 拖影的可能原因` 提交图形分析，`/trace` 回看执行轨迹。详见[模型路由与工具权限](packages/pi-opticks/README.md)。工程文件修改、构建和独立验收仍由下方的 V3 CLI 承担。
 
+Windows 支持在 Pi 中用 `/gpu frame.rdc` 本地回放可信的 RenderDoc 文件。查看[准备环境、读取报告与向模型提问](packages/pi-opticks/README.md#renderdoc)。
+
 <p align="center"><img src="docs/OpticksAgent.svg" width="520" alt="OpticksAgent 的 Pi 原生终端、后台宿主、模型与持久化架构"></p>
 
 [使用指南](packages/pi-opticks/README.md) · [验收记录](packages/pi-opticks/Acceptance.md) · [架构说明](docs/Architecture.md)

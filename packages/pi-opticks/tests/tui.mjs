@@ -73,6 +73,66 @@ async function terminal(action) {
 }
 
 const observe = async () => request(cwd, { op: "list" }, { start: false });
+async function gpu() {
+  const file = process.env.OPTICKS_TEST_RDC;
+  assert.ok(file && process.env.OPTICKS_RDC_EXE);
+  const initial = await terminal(async (view, enter) => {
+    await enter('/gpu "' + file + '"');
+    await poll(() => view().includes("已交给后台"));
+    return observe();
+  });
+  const [task] = initial.items;
+  assert.ok(task.gpu);
+  const item = await poll(async () => {
+    const { pid, item } = await request(
+      cwd,
+      { op: "report", id: task.id },
+      { start: false },
+    );
+    assert.equal(pid, initial.pid);
+    assert.notEqual(item.status, "failed", item.error);
+    return item.status === "done" && item;
+  }, 180000);
+  console.log(item.result);
+  assert.match(item.result, /GPU Duration/);
+  assert.match(item.result, /PSO/);
+  await terminal(async (view, enter) => {
+    await enter("/report " + task.id.slice(0, 8));
+    await poll(() => view().includes(item.sha256.slice(0, 16)));
+    await enter("/trace " + task.id.slice(0, 8));
+    await poll(() => view().includes("replay"));
+  });
+  if (process.env.OPTICKS_TEST_EVENT) {
+    const short = task.id.slice(0, 8);
+    const detail = await terminal(async (view, enter) => {
+      await enter("/gpu-event " + short + " " + process.env.OPTICKS_TEST_EVENT);
+      await poll(() => view().includes("已交给后台"));
+      const row = (await observe()).items[0];
+      assert.notEqual(row.id, task.id);
+      return row;
+    });
+    const full = await poll(async () => {
+      const { item } = await request(
+        cwd,
+        { op: "report", id: detail.id },
+        { start: false },
+      );
+      assert.notEqual(item.status, "failed", item.error);
+      return item.status === "done" && item;
+    }, 180000);
+    assert.equal(full.sha256, item.sha256);
+    assert.match(full.result, /Bindings/);
+    assert.match(full.result, /Invocations/);
+    console.log("Verified real event replay", detail.id);
+    await terminal(async (view, enter) => {
+      await enter("/gpu-diff " + short + " " + detail.id.slice(0, 8));
+      await poll(
+        () => view().includes("Events ") && view().includes("Passes "),
+      );
+    });
+  }
+  return initial;
+}
 async function run() {
   const initial = await terminal(async (view, enter) => {
     await enter(
@@ -129,6 +189,9 @@ async function run() {
     await poll(() => view().includes("gpu_footprint"));
     console.log(time(), "Verified result, trace and profiles in new Pi");
   });
+  return initial;
+}
+async function cleanup(initial) {
   // The detached Host shuts down by itself after its idle grace period.
   await poll(() => {
     try {
@@ -142,7 +205,7 @@ async function run() {
 }
 
 try {
-  await run();
+  await cleanup(await (process.argv.includes("--gpu") ? gpu() : run()));
   console.log("PASS");
   process.exit(0);
 } catch (e) {

@@ -1,3 +1,7 @@
+import { approvePreset, compare } from "./graphics/capture.mjs";
+import { parseEvent } from "./graphics/event.mjs";
+import { dirname, join } from "node:path";
+import { source, inspect, Evidence, report } from "./graphics/index.mjs";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
@@ -86,7 +90,7 @@ const terminal = (result) => ({
   status: "terminal",
   outcome: { status: "completed", result },
 });
-function dispatchFor(authorize) {
+function dispatchFor(authorize, replay, root) {
   return defineTask({
     name: "opticks.dispatch",
     version: 1,
@@ -108,6 +112,26 @@ function dispatchFor(authorize) {
 
   async function deliver(task, rt, ctx) {
     const { check, conversation, prompt, id } = task.input;
+    if (task.input.gpu) {
+      const started = Date.now();
+      let result;
+      try {
+        result = {
+          frame: await replay(task.input.gpu, id, root),
+          started,
+          finished: Date.now(),
+        };
+      } catch (e) {
+        result = {
+          error: /^(RDC_[A-Z_]+|BAD_CAPTURE|CAPTURE_CHANGED)$/.test(e.message)
+            ? e.message
+            : "REPLAY_FAILED",
+          started,
+          finished: Date.now(),
+        };
+      }
+      return rt.commit(() => terminal(result), ctx);
+    }
     if (check)
       return rt.commit(
         () => terminal({ checkedAt: Date.now(), pid: process.pid }),
@@ -146,6 +170,7 @@ export async function openProject(
   path,
   models = modelsForHost(),
   choose = route,
+  replay = inspect,
 ) {
   const authorize = async (target) => {
     const auth = await models.getAuth(target.provider).catch(() => undefined);
@@ -154,7 +179,11 @@ export async function openProject(
         target.provider === "openai" ? "PI_LOGIN" : "GATEWAY_DISABLED",
       );
   };
-  const Dispatch = dispatchFor(authorize);
+  const Dispatch = dispatchFor(
+    authorize,
+    replay,
+    join(dirname(path), "artifacts"),
+  );
 
   const registry = createRegistry();
   registry.install(
@@ -181,6 +210,8 @@ export async function openProject(
     const target = row.profile?.model ?? model;
     const info = {
       profile: row.profile,
+      gpu: Boolean(row.gpu),
+      capture: row.capture,
       id,
       at,
       created,
@@ -190,11 +221,25 @@ export async function openProject(
     const dispatch = await harness.getTask(task, context);
     if (!dispatch) return { ...info, status: "failed", error: "Missing task" };
     const { state } = dispatch;
+    if (row.gpu && state.status !== "terminal")
+      return { ...info, status: "running" };
     if (state.status !== "terminal")
       return { ...info, status: at > Date.now() ? "scheduled" : "starting" };
     const { outcome } = state;
     if (outcome.status !== "completed")
       return { ...info, status: "failed", error: outcome.status };
+    if (row.gpu) {
+      const { started, finished, frame, error } = outcome.result;
+      if (error) return { ...info, status: "failed", started, finished, error };
+      return {
+        ...info,
+        status: "done",
+        started,
+        finished,
+        result: full ? report(frame) : report(frame).split("\n")[0],
+        sha256: frame.sha256,
+      };
+    }
     if (check) {
       const { checkedAt, pid } = outcome.result;
       return {
@@ -251,6 +296,23 @@ export async function openProject(
   async function query(req) {
     if (req.op === "profiles") return catalog();
     const items = (await harness.snapshot(Runs, root.id, context)).items;
+    const loadFrame = async (key) => {
+      if (typeof key !== "string" || !key) throw Error("NO_CAPTURE");
+      const matches = items.filter((r) => r.id.startsWith(key));
+      if (matches.length !== 1 || !matches[0].gpu) throw Error("NO_CAPTURE");
+      const row = matches[0];
+      const frame = (await harness.getTask(row.task, context))?.state?.outcome
+        ?.result?.frame;
+      if (!frame) throw Error("NO_CAPTURE");
+      return { frame, row };
+    };
+    if (req.op === "gpu-diff")
+      return {
+        result: compare(
+          (await loadFrame(req.left)).frame,
+          (await loadFrame(req.right)).frame,
+        ),
+      };
     if (req.op === "list") {
       const active = new Set(
         (await harness.inspect(context)).tasks.map(
@@ -261,7 +323,8 @@ export async function openProject(
         (row, i) =>
           i >= items.length - 25 ||
           row.at > Date.now() ||
-          active.has(row.conversation),
+          active.has(row.conversation) ||
+          (row.gpu && active.has(root.id)),
       );
       return Promise.all(rows.reverse().map((row) => describe(row)));
     }
@@ -276,12 +339,27 @@ export async function openProject(
       const events = [{ at: row.created, event: "submitted" }];
       if (row.at > row.created)
         events.push({ at: row.at, event: "scheduled-for" });
-      if (info.started) events.push({ at: info.started, event: "admitted" });
+      if (row.capture)
+        events.push({
+          at: row.created,
+          event: "capture-attached",
+          id: row.capture,
+        });
+      if (info.started)
+        events.push({
+          at: info.started,
+          event: row.gpu ? "replay" : "admitted",
+        });
       if (row.conversation) {
         const conv = await harness.conversation(row.conversation, context);
         let cursor;
         do {
-          const page = await conv.entries({}, 64, cursor, context);
+          const page = await conv.entries(
+            { order: "ascending" },
+            64,
+            cursor,
+            context,
+          );
           for (const entry of page.items)
             for (const m of entry.model ?? []) {
               if (m.role === "assistant")
@@ -307,7 +385,12 @@ export async function openProject(
           cursor = page.next;
         } while (cursor);
       }
-      if (info.finished) events.push({ at: info.finished, event: "completed" });
+      if (info.finished)
+        events.push({
+          at: info.finished,
+          event: info.error ? "failed" : "completed",
+          sha256: info.sha256,
+        });
       return {
         id: row.id,
         status: info.status,
@@ -329,12 +412,40 @@ export async function openProject(
       delay > 86400
     )
       throw Error("BAD_REQUEST");
+    if (
+      (req.file !== undefined || req.preset !== undefined) &&
+      (check || req.capture !== undefined || req.profile || req.model || delay)
+    )
+      throw Error("BAD_CAPTURE");
+    if (
+      req.preset !== undefined &&
+      (typeof req.preset !== "string" || req.file !== undefined)
+    )
+      throw Error("BAD_PRESET");
+    if (
+      req.event !== undefined &&
+      (req.file !== undefined || !req.capture || check || req.model || delay)
+    )
+      throw Error("BAD_EVENT");
     const choice = selection(req);
+    if (
+      req.capture !== undefined &&
+      (typeof req.capture !== "string" ||
+        !req.capture ||
+        choice.name !== "graphics" ||
+        check)
+    )
+      throw Error("NO_CAPTURE");
     const existing = items.find((row) => row.id === id);
     if (existing) {
       if (
-        (existing.profile?.name ?? "general") !== choice.name ||
+        (existing.profile?.name ??
+          (existing.event ? "graphics" : "general")) !== choice.name ||
         (existing.profile?.requested ?? "astra") !== choice.requested ||
+        existing.gpu?.preset?.name !== req.preset ||
+        existing.gpu?.path !== req.file ||
+        existing.event !== req.event ||
+        existing.capture !== req.capture ||
         existing.prompt !== prompt ||
         existing.check !== check ||
         existing.at - existing.created !== delay * 1000
@@ -344,14 +455,36 @@ export async function openProject(
     }
     const created = Date.now();
     const input = { id, created, at: created + delay * 1000, prompt, check };
-    if (!check) {
-      const plan = compose(choice, await choose(choice.requested));
+    if (req.preset !== undefined) {
+      input.gpu = { preset: await approvePreset(req.preset) };
+    } else if (req.event !== undefined) {
+      const detail = parseEvent(req.event);
+      const { frame, row } = await loadFrame(req.capture);
+      input.capture = req.capture;
+      input.event = req.event;
+      const { file, size, mtime } = frame.localSource ?? row.gpu;
+      input.gpu = { file, size, mtime, expected: frame.sha256, detail };
+    } else if (req.file !== undefined) {
+      input.gpu = { ...(await source(req.file)), path: req.file };
+    } else if (!check) {
+      let frame;
+      if (req.capture) {
+        frame = (await loadFrame(req.capture)).frame;
+        input.capture = req.capture;
+      }
+      const plan = compose(choice, await choose(choice.requested), !!frame);
       await authorize(plan.agent.model);
       input.profile = plan.profile;
       const agent = await harness.createConversation(
         { ownership: { kind: "ownerless" }, agent: plan.agent },
         context,
       );
+      if (frame)
+        await agent.commit(async (tx) => {
+          const doc = await tx.doc(Evidence, agent.id);
+          const { artifacts, localSource, ...safe } = frame;
+          doc.frame = safe;
+        }, context);
       input.conversation = agent.id;
     }
     const row = await root.commit(async (tx) => {

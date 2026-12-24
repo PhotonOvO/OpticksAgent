@@ -1,3 +1,4 @@
+import { frameTools } from "./graphics/index.mjs";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { defineTool } from "@earendil-works/pi-durable";
@@ -5,6 +6,7 @@ import { int, obj } from "@earendil-works/pi-schema";
 
 const output = (text) => ({ output: [{ type: "text", text }] });
 export const tools = [
+  ...frameTools,
   defineTool({
     name: "host_clock",
     description: "Current host UTC time.",
@@ -78,8 +80,15 @@ export function selection(req) {
     throw Error("BAD_PROFILE");
   return { name, requested };
 }
-export function compose({ name, requested }, route) {
-  const p = profiles[name];
+export function compose({ name, requested }, route, attached = false) {
+  const base = profiles[name];
+  const p = attached
+    ? {
+        ...base,
+        tools: [...base.tools, ...frameTools.map((t) => t.name)],
+        skills: [...base.skills, "frame-analysis"],
+      }
+    : base;
   const skills = ["evidence", ...p.skills].map((id) => {
     const text = readFileSync(
       new URL("./skills/" + id + "/SKILL.md", import.meta.url),

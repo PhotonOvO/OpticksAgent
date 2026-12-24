@@ -8,12 +8,20 @@
 
 | 文件 | 主要职责 |
 | --- | --- |
-| extension.ts | 注册 /profiles、/bg、/bg-check、/tasks、/report、/trace，重新连接后展示摘要 |
+| extension.ts | 注册 /profiles、/bg、/bg-check、/tasks、/report、/trace 和 /gpu 系列命令，重新连接后展示摘要 |
 | ipc.mjs | 工作树定位、宿主启动、命名管道或 Unix 域套接字通信 |
 | host.mjs | 写入互斥、串行处理请求、空闲退出 |
 | durable.mjs | 订阅认证、任务调度、会话、结果查询和轨迹投影 |
 | profiles.mjs / skills | 组合通用与领域技能，冻结角色、工具清单和指令版本 |
 | routing.mjs | 注册 Pi 网关模型，检查显式授权及预算，保留路由原因 |
+
+### Graphics Tools
+
+Pi 扩展将 /gpu 的本地路径相对于当前 cwd 解析，Host 校验格式并记录文件大小、修改时间和实际路径。opticks.dispatch 的回放分支在事务外执行，完成后将有界摘要及 SHA-256 作为 Durable 任务结果提交。graphics/index.mjs 负责适配器选择、同一 Host 串行回放、指纹校验、报告与 Pi Tools。graphics/renderdoc.mjs 负责 Windows rdc-cli 的具名会话、JSON 解析、单位校验和可选能力降级。新增适配器时按扩展名登记，返回相同帧摘要，并保留设备特有指标的来源和单位。
+
+/bg --capture 在当前工作树按唯一前缀寻找已完成的回放，将摘要复制到新会话的 opticks.frame 文档。只有这个 graphics 会话获得八个只读工具和 frame-analysis 技能。模型无法指定文件、命令、会话 ID 或启动 GPU 工作。任务恢复时读取已提交摘要，未提交的回放可能重新执行。外部进程和 GPU 状态不随 Durable 事务保存。
+
+graphics/event.mjs 校验 EID 和导出选项，按指定事件读取反射、绑定和调用次数。graphics/capture.mjs 处理本地预设和帧结构对比。/gpu-grab 只允许用户指定预设名，Host 保存配置指纹，首次启动前独占创建任务目录，完成后记录抓帧文件。恢复时若没有完成记录则报告中断，避免重复启动程序。/gpu-event 与 /gpu-diff 读取已有任务的证据，事件导出的文件和路径从模型会话剔除。
 
 后台分析和以下 V3 工程任务是独立的执行路径。V3 仍负责工作树隔离、验收与集成。
 

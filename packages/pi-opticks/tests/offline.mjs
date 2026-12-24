@@ -1,6 +1,6 @@
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 
-export function offlineStream(model, { messages }) {
+export function offlineStream(model, { messages }, toolName = "read_probe") {
   const stream = createAssistantMessageEventStream();
   const tool = messages.find((m) => m.role === "toolResult");
   const message = {
@@ -12,7 +12,14 @@ export function offlineStream(model, { messages }) {
     stopReason: tool ? "stop" : "toolUse",
     content: tool
       ? tool.content
-      : [{ type: "toolCall", name: "read_probe", id: "probe1", arguments: {} }],
+      : [
+          {
+            type: "toolCall",
+            name: typeof toolName === "string" ? toolName : "read_probe",
+            id: "probe1",
+            arguments: {},
+          },
+        ],
     usage: {
       input: 0,
       output: 0,

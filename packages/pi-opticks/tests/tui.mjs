@@ -121,7 +121,13 @@ async function run() {
     await poll(() => view().includes(short) && view().includes("已完成"));
     await enter("/report " + short);
     await poll(() => view().split(completed.result).length >= 3);
-    console.log(time(), "Verified result in new Pi");
+    await enter("/trace " + short);
+    await poll(() => view().includes("submitted"));
+    await enter("/bg --after 2 --profile invalid --model flash offline");
+    await poll(() => view().includes("未知角色"));
+    await enter("/profiles");
+    await poll(() => view().includes("gpu_footprint"));
+    console.log(time(), "Verified result, trace and profiles in new Pi");
   });
   // The detached Host shuts down by itself after its idle grace period.
   await poll(() => {

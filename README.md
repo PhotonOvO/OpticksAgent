@@ -13,7 +13,7 @@ pi
 
 在 Pi 中输入 `/bg-check 30` 可离线检查后台存活。收到提交提示后关闭终端，重新打开 Pi，用 `/tasks` 查看进度，或用 `/report` 查看最新结果。
 
-通过 `/login openai` 授权 ChatGPT 套餐后，可以使用 `/bg 给出排查 TAA 拖影的三个对照实验`。后台问答使用 GPT-6.3 Astra，只接收本次提交的文字，可读取宿主时钟。工程文件修改、构建和独立验收仍由下方的 V3 CLI 承担。
+通过 `/login openai` 授权 ChatGPT 套餐后，可以使用 `/bg 给出排查 TAA 拖影的三个对照实验`。默认使用 GPT-6.3 Astra。用 `/profiles` 查看角色，`/bg --profile graphics 分析 TAA 拖影的可能原因` 提交图形分析，`/trace` 回看执行轨迹。详见[模型路由与工具权限](packages/pi-opticks/README.md)。工程文件修改、构建和独立验收仍由下方的 V3 CLI 承担。
 
 <p align="center"><img src="docs/OpticksAgent.svg" width="520" alt="OpticksAgent 的 Pi 原生终端、后台宿主、模型与持久化架构"></p>
 

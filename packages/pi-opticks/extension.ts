@@ -13,6 +13,12 @@ type Row = {
   created: number;
   started?: number;
   model?: string;
+  profile?: {
+    name: string;
+    selected: string;
+    requested: string;
+    reason: string;
+  };
   result?: string;
   error?: string;
 };
@@ -28,7 +34,12 @@ function describe(r: Row) {
     case "starting":
       return "启动中";
     case "running":
-      return "Astra 运行中 " + Math.max(0, seconds) + "s";
+      return (
+        (r.profile?.selected ?? "astra") +
+        " 运行中 " +
+        Math.max(0, seconds) +
+        "s"
+      );
     case "done":
       return "已完成";
     default:
@@ -36,9 +47,18 @@ function describe(r: Row) {
   }
 }
 const label = (r: Row) =>
-  r.id.slice(0, 8) + "  " + describe(r) + "  " + line(r.title);
+  r.id.slice(0, 8) +
+  "  " +
+  (r.profile ? r.profile.name + "/" + r.profile.selected + " " : "") +
+  describe(r) +
+  "  " +
+  line(r.title);
 function explain(e: unknown) {
   const code = e instanceof Error ? e.message : "";
+  if (code === "BAD_PROFILE") return "未知角色或模型，请用 /profiles 查看。";
+  if (code === "PAID_DISABLED") return "Neon 未获计量授权。";
+  if (code === "GATEWAY_DISABLED")
+    return "网关未启用，请检查 Host 的 OPTICKS_PI_GATEWAY_KEY。";
   if (code === "PI_LOGIN")
     return "请先用 /login openai 完成 ChatGPT 订阅授权，或刷新即将到期的登录。";
   if (code === "NO_MATCH")
@@ -106,6 +126,73 @@ export default function opticks(pi: ExtensionAPI) {
     description: "查看当前项目的后台任务",
     handler: async (_, ctx) => refresh(ctx, true),
   });
+  pi.registerCommand("profiles", {
+    description: "查看后台角色、模型和工具",
+    handler: async (_, ctx) => {
+      try {
+        const { items } = await request(ctx.cwd, { op: "profiles" });
+        ctx.ui.notify(
+          [
+            "/bg --profile 角色 --model astra|flash|neon 需求",
+            ...items.map(
+              (p: {
+                name: string;
+                model: string;
+                skills: string[];
+                tools: string[];
+              }) =>
+                [
+                  p.name,
+                  p.model,
+                  ["evidence", ...p.skills].join("+"),
+                  p.tools.join(",") || "无工具",
+                ].join(" · "),
+            ),
+          ].join("\n"),
+          "info",
+        );
+      } catch (e) {
+        ctx.ui.notify(explain(e), "warning");
+      }
+    },
+  });
+  pi.registerCommand("trace", {
+    description: "查看执行轨迹和角色版本",
+    handler: async (args, ctx) => {
+      try {
+        const { item } = await request(ctx.cwd, {
+          op: "trace",
+          id: args.trim(),
+        });
+        const p = item.profile;
+        ctx.ui.notify(
+          clean(
+            [
+              item.id.slice(0, 8) + " · " + item.status,
+              item.error,
+              p &&
+                [
+                  p.name,
+                  p.revision.slice(0, 12),
+                  p.requested + " → " + p.selected,
+                  p.reason,
+                ].join(" · "),
+              p && [p.skills.join("+"), p.tools.join(",")].join(" · "),
+              ...item.events.map(
+                ({ at, ...event }: { at: number }) =>
+                  new Date(at).toISOString() + " " + JSON.stringify(event),
+              ),
+            ]
+              .filter(Boolean)
+              .join("\n"),
+          ),
+          "info",
+        );
+      } catch (e) {
+        ctx.ui.notify(explain(e), "warning");
+      }
+    },
+  });
   pi.registerCommand("report", {
     description: "查看指定任务或最新任务结果",
     handler: async (args, ctx) => {
@@ -130,9 +217,11 @@ export default function opticks(pi: ExtensionAPI) {
     prompt: string,
     delay: number,
     check: boolean,
+    options: Record<string, string> = {},
   ) {
     try {
       const { item } = await request(ctx.cwd, {
+        ...options,
         op: "submit",
         id: randomUUID(),
         prompt,
@@ -142,6 +231,9 @@ export default function opticks(pi: ExtensionAPI) {
       ctx.ui.notify(
         "已交给后台 " +
           item.id.slice(0, 8) +
+          (item.profile
+            ? " · " + item.profile.name + " / " + item.profile.selected
+            : "") +
           " · 可关闭终端，稍后 /report 查看。",
         "info",
       );
@@ -151,15 +243,27 @@ export default function opticks(pi: ExtensionAPI) {
     }
   }
   pi.registerCommand("bg", {
-    description: "Astra 订阅后台问答 · /bg [--after 秒] 需求",
+    description:
+      "后台任务 · /bg [--profile 角色] [--model 模型] [--after 秒] 需求",
     handler: async (args, ctx) => {
-      const parsed = /^(?:--after\s+(\d+)\s+)?([\s\S]+)$/.exec(args.trim());
-      if (!parsed || parsed[2].startsWith("--after"))
-        return ctx.ui.notify(
-          "用法 /bg [--after 秒] 需求。仅发送这段文字，无工程文件访问权限。",
-          "info",
-        );
-      await submit(ctx, parsed[2], Number(parsed[1] ?? 0), false);
+      let text = args.trim();
+      const options: Record<string, string> = {};
+      while (text.startsWith("--")) {
+        const match = /^--(profile|model|after)\s+(\S+)\s+/.exec(text);
+        if (
+          !match ||
+          Object.hasOwn(options, match[1]) ||
+          (match[1] === "after" && !/^\d+$/.test(match[2]))
+        )
+          return ctx.ui.notify(
+            "用法 /bg [--profile 角色] [--model 模型] [--after 秒] 需求。参考 /profiles。",
+            "info",
+          );
+        options[match[1]] = match[2];
+        text = text.slice(match[0].length);
+      }
+      const { after, ...choice } = options;
+      await submit(ctx, text, Number(after ?? 0), false, choice);
     },
   });
   pi.registerCommand("bg-check", {

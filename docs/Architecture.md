@@ -8,12 +8,14 @@
 
 | 文件 | 主要职责 |
 | --- | --- |
-| extension.ts | 注册 /bg、/bg-check、/tasks、/report，重新连接后展示摘要 |
+| extension.ts | 注册 /profiles、/bg、/bg-check、/tasks、/report、/trace，重新连接后展示摘要 |
 | ipc.mjs | 工作树定位、宿主启动、命名管道或 Unix 域套接字通信 |
 | host.mjs | 写入互斥、串行处理请求、空闲退出 |
-| durable.mjs | 订阅认证、任务调度、会话、工具调用和结果查询 |
+| durable.mjs | 订阅认证、任务调度、会话、结果查询和轨迹投影 |
+| profiles.mjs / skills | 组合通用与领域技能，冻结角色、工具清单和指令版本 |
+| routing.mjs | 注册 Pi 网关模型，检查显式授权及预算，保留路由原因 |
 
-订阅后台问答和以下 V3 工程任务是独立的执行路径。V3 仍负责工作树隔离、验收与集成。
+后台分析和以下 V3 工程任务是独立的执行路径。V3 仍负责工作树隔离、验收与集成。
 
 ## V3 工程控制器
 

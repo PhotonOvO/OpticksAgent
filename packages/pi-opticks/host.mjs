@@ -66,6 +66,9 @@ const server = net.createServer((socket) => {
         const error = [
           "PI_LOGIN",
           "BAD_REQUEST",
+          "BAD_PROFILE",
+          "GATEWAY_DISABLED",
+          "PAID_DISABLED",
           "NO_MATCH",
           "CONFLICT",
           "PROVIDER",

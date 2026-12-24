@@ -1,5 +1,17 @@
 # Pi Durable 验收记录
 
+## 角色、模型路由和执行轨迹
+
+在 packages/pi-opticks 目录复测。以下测试均离线执行。
+
+| 命令 | 已验证的行为 |
+| --- | --- |
+| npm test | 4 项通过。验证宿主隔离、角色工具权限、技能注入、预算降级、网关请求格式及重新打开数据库后的轨迹 |
+| npm run test:tui | 使用真实 Pi 和 ConPTY，关闭终端后完成延迟检查，重连可查 /report、/trace 和 /profiles，未知角色被拒绝 |
+| npm run test:recovery | 两种工具中断场景均通过，可重放工具恢复执行，不可重放工具未重复产生外部效果 |
+
+模型响应和网关 HTTP 请求使用测试替身。此轮未实测 Gemini、DeepSeek 或 Astra 在线推理，也未验证真实网关账单。下方订阅实测对应早期版本。
+
 ## Windows 终端实测
 
 使用 Windows ConPTY 和 Node 24.5.0。三个 Pi 进程分别启动独立终端，禁用会话恢复，显式加载本地包。真实订阅使用已安装的 Pi 1.9.1，独立 Host 使用 Pi Durable 1.11.0。时间为 2026-12-23 UTC。

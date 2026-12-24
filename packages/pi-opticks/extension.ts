@@ -8,6 +8,8 @@ import { request } from "./ipc.mjs";
 
 type Row = {
   gpu?: boolean;
+  investigating?: boolean;
+  probes?: number;
   id: string;
   status: string;
   title: string;
@@ -34,9 +36,10 @@ function describe(r: Row) {
     case "scheduled":
       return "等待 " + Math.max(0, Math.ceil((r.at - Date.now()) / 1000)) + "s";
     case "starting":
-      return "启动中";
+      return r.investigating ? "RenderDoc 正在回放" : "启动中";
     case "running":
       return (
+        (r.investigating ? "已选 " + r.probes + " 项检查 · " : "") +
         (r.gpu ? "RenderDoc" : (r.profile?.selected ?? "astra")) +
         " 运行中 " +
         Math.max(0, seconds) +
@@ -214,7 +217,12 @@ export default function opticks(pi: ExtensionAPI) {
           id: args.trim(),
         });
         ctx.ui.notify(
-          [label(item), item.model, clean(item.result ?? "")]
+          [
+            label(item),
+            item.model,
+            clean(item.result ?? ""),
+            ...(item.evidence ?? []).map(clean),
+          ]
             .filter(Boolean)
             .join("\n"),
           "info",
@@ -295,17 +303,27 @@ export default function opticks(pi: ExtensionAPI) {
     },
   });
   pi.registerCommand("gpu", {
-    description: "本地 RenderDoc 回放 · /gpu 文件.rdc",
+    description: "/gpu 文件.rdc [问题] · 附问题时使用 Astra 自主调查",
     handler: async (args, ctx) => {
-      const file = args.trim().replace(/^"(.*)"$/, "$1");
+      const text = args.trim();
+      const match =
+        /^(?:"([^"]+\.rdc)"|([^"\s]+\.rdc))(?:\s+([\s\S]+))?$/i.exec(text);
+      const file =
+        match?.[1] ??
+        match?.[2] ??
+        (!text.includes('"') && /\.rdc$/i.test(text) ? text : "");
       if (!file)
         return ctx.ui.notify(
-          "用法 /gpu 文件.rdc（仅打开可信文件，不调用模型）",
+          '用法 /gpu "路径.rdc" [问题]。无问题时仅本地回放，附问题时用 Astra 分析结构化证据。',
           "info",
         );
-      await submit(ctx, "RenderDoc · GPU Capture", 0, false, {
-        file: resolve(ctx.cwd, file),
-      });
+      const path = resolve(ctx.cwd, file);
+      if (match?.[3])
+        return submit(ctx, match[3], 0, false, {
+          profile: "graphics",
+          investigate: path,
+        });
+      await submit(ctx, "RenderDoc · GPU Capture", 0, false, { file: path });
     },
   });
   pi.registerCommand("bg", {

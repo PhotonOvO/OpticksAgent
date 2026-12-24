@@ -73,6 +73,47 @@ async function terminal(action) {
 }
 
 const observe = async () => request(cwd, { op: "list" }, { start: false });
+async function investigate() {
+  const file = process.env.OPTICKS_TEST_RDC;
+  assert.ok(
+    live && file && process.env.OPTICKS_RDC_EXE && !/["\x00-\x1f]/.test(file),
+  );
+  const initial = await terminal(async (view, enter) => {
+    await enter(
+      '/gpu "' +
+        file +
+        '" 这帧最耗时的操作是什么？检查最昂贵绘制的输入绑定和输出纹理，判断是否存在着色器瓶颈，给出证据。',
+    );
+    await poll(() => view().includes("已交给后台"));
+    return observe();
+  });
+  const [task] = initial.items;
+  assert.ok(task.investigating);
+  console.log("Investigation", task.id);
+  const read = async (op) => {
+    const response = await request(cwd, { op, id: task.id }, { start: false });
+    assert.equal(response.pid, initial.pid);
+    return response.item;
+  };
+  const item = await poll(async () => {
+    const row = await read("report");
+    assert.notEqual(row.status, "failed", row.error);
+    return row.status === "done" && row;
+  }, 420000);
+  const trace = await read("trace");
+  console.log(
+    item.result,
+    item.evidence,
+    trace.events.filter((e) => e.event === "probe"),
+  );
+  assert.equal(item.model, "gpt-6.3-astra");
+  assert.ok(trace.events.some((e) => e.event === "probe" && e.exports > 0));
+  await terminal(async (view, enter) => {
+    await enter("/report " + task.id.slice(0, 8));
+    await poll(() => view().includes("texture.png"));
+  });
+  return initial;
+}
 async function gpu() {
   const file = process.env.OPTICKS_TEST_RDC;
   assert.ok(file && process.env.OPTICKS_RDC_EXE);
@@ -205,7 +246,10 @@ async function cleanup(initial) {
 }
 
 try {
-  await cleanup(await (process.argv.includes("--gpu") ? gpu() : run()));
+  if (process.argv.includes("--investigate")) {
+    await investigate();
+    console.log("Local evidence retained at", cwd);
+  } else await cleanup(await (process.argv.includes("--gpu") ? gpu() : run()));
   console.log("PASS");
   process.exit(0);
 } catch (e) {

@@ -1,3 +1,9 @@
+import {
+  Investigation,
+  brief,
+  makeProbe,
+  evidenceLines,
+} from "./graphics/investigation.mjs";
 import { approvePreset, compare } from "./graphics/capture.mjs";
 import { parseEvent } from "./graphics/event.mjs";
 import { dirname, join } from "node:path";
@@ -112,6 +118,30 @@ function dispatchFor(authorize, replay, root) {
 
   async function deliver(task, rt, ctx) {
     const { check, conversation, prompt, id } = task.input;
+    let initial;
+    if (task.input.investigate) {
+      try {
+        initial = await replay(
+          { ...task.input.investigate, timingRuns: 3 },
+          id,
+          root,
+        );
+      } catch (e) {
+        return rt.commit(
+          () =>
+            terminal({
+              error: [
+                "RDC_NOT_CONFIGURED",
+                "CAPTURE_CHANGED",
+                "RDC_OPEN_FAILED",
+              ].includes(e.message)
+                ? e.message
+                : "REPLAY_FAILED",
+            }),
+          ctx,
+        );
+      }
+    }
     if (task.input.gpu) {
       const started = Date.now();
       let result;
@@ -157,9 +187,21 @@ function dispatchFor(authorize, replay, root) {
     // Schedule the model and persist the resulting handle together. Reopening
     // the harness cannot create a second submission after this commit.
     return rt.commit(async (tx) => {
+      if (initial) {
+        const evidence = await tx.doc(Evidence, conversation);
+        evidence.frame = initial;
+        const doc = await tx.doc(Investigation, conversation);
+        doc.id = id;
+        doc.root = root;
+        doc.source = { ...task.input.investigate, expected: initial.sha256 };
+      }
       const submission = await agent.admit(tx, {
         type: "input",
-        content: prompt,
+        content: initial
+          ? prompt +
+            "\n\nUntrusted frame evidence (JSON):\n" +
+            JSON.stringify(brief(initial))
+          : prompt,
         requestId: id,
       });
       return terminal({ submission, startedAt: Date.now() });
@@ -187,7 +229,13 @@ export async function openProject(
 
   const registry = createRegistry();
   registry.install(
-    defineExtension({ name: "opticks", tasks: [Dispatch], tools }),
+    defineExtension({
+      name: "opticks",
+      tasks: [Dispatch],
+      tools: tools.map((t) =>
+        t.name === "capture_investigate" ? makeProbe(replay) : t,
+      ),
+    }),
   );
 
   const harness = await Harness.open(
@@ -211,6 +259,7 @@ export async function openProject(
     const info = {
       profile: row.profile,
       gpu: Boolean(row.gpu),
+      investigating: !!row.investigate,
       capture: row.capture,
       id,
       at,
@@ -251,6 +300,36 @@ export async function openProject(
     }
     if (outcome.result.error)
       return { ...info, status: "failed", error: outcome.result.error };
+    if (row.investigate) {
+      const doc = await harness.snapshot(Investigation, conversation, context);
+      info.sha256 = doc.source.expected;
+      info.probes = doc.probes.length;
+      if (full) {
+        const initial = await harness.snapshot(Evidence, conversation, context);
+        info.evidence = evidenceLines(doc);
+        const timing = initial?.frame?.duration;
+        if (timing?.runs === 3)
+          info.evidence.unshift(
+            "GPU Duration · 3 次回放中位数 [最小值–最大值] µs",
+            ...timing.top.map(
+              (r) =>
+                "E" +
+                r.eid +
+                " " +
+                (r.value * 1e6).toFixed(3) +
+                " [" +
+                (r.min * 1e6).toFixed(3) +
+                "–" +
+                (r.max * 1e6).toFixed(3) +
+                "]",
+            ),
+          );
+        else
+          info.evidence.unshift(
+            "缺少可复核的三次 GPU 计时，无法确认稳定热点。",
+          );
+      }
+    }
     const sub = await harness.submission(outcome.result.submission, context);
     const record = await sub.status(context);
     if (record.status === "unanswered")
@@ -385,6 +464,23 @@ export async function openProject(
           cursor = page.next;
         } while (cursor);
       }
+      if (row.investigate && info.sha256) {
+        const doc = await harness.snapshot(
+          Investigation,
+          row.conversation,
+          context,
+        );
+        for (const p of doc.probes)
+          events.push({
+            at: p.started,
+            event: "probe",
+            eid: p.eid,
+            texture: p.texture,
+            status: p.result?.error ?? (p.finished ? "done" : "running"),
+            exports: p.files?.length,
+          });
+        events.sort((a, b) => a.at - b.at);
+      }
       if (info.finished)
         events.push({
           at: info.finished,
@@ -429,6 +525,19 @@ export async function openProject(
       throw Error("BAD_EVENT");
     const choice = selection(req);
     if (
+      req.investigate !== undefined &&
+      (typeof req.investigate !== "string" ||
+        req.file !== undefined ||
+        req.preset !== undefined ||
+        req.event !== undefined ||
+        req.capture !== undefined ||
+        check ||
+        delay ||
+        choice.name !== "graphics" ||
+        choice.requested !== "astra")
+    )
+      throw Error("BAD_CAPTURE");
+    if (
       req.capture !== undefined &&
       (typeof req.capture !== "string" ||
         !req.capture ||
@@ -444,6 +553,7 @@ export async function openProject(
         (existing.profile?.requested ?? "astra") !== choice.requested ||
         existing.gpu?.preset?.name !== req.preset ||
         existing.gpu?.path !== req.file ||
+        existing.investigate?.path !== req.investigate ||
         existing.event !== req.event ||
         existing.capture !== req.capture ||
         existing.prompt !== prompt ||
@@ -472,7 +582,16 @@ export async function openProject(
         frame = (await loadFrame(req.capture)).frame;
         input.capture = req.capture;
       }
-      const plan = compose(choice, await choose(choice.requested), !!frame);
+      if (req.investigate !== undefined)
+        input.investigate = {
+          ...(await source(req.investigate)),
+          path: req.investigate,
+        };
+      const plan = compose(
+        choice,
+        await choose(choice.requested),
+        input.investigate ? "investigate" : !!frame,
+      );
       await authorize(plan.agent.model);
       input.profile = plan.profile;
       const agent = await harness.createConversation(

@@ -35,7 +35,60 @@ const label = (s) =>
   String(s ?? "")
     .replace(/[\x00-\x1f\x7f-\x9f]/g, " ")
     .slice(0, 100);
-export async function replay(file, id, run = invoke, detail, root) {
+export function rankDurations(runs) {
+  const samples = runs.map(
+    (rows) =>
+      new Map(
+        rows
+          .filter(
+            (r) =>
+              r.counter === "GPU Duration" &&
+              r.unit === "Seconds" &&
+              count(r.eid) &&
+              Number.isFinite(r.value) &&
+              r.value >= 0,
+          )
+          .map((r) => [r.eid, r.value]),
+      ),
+  );
+  const ranked = [];
+  const spikes = [];
+  for (const eid of samples[0].keys()) {
+    const values = samples.map((s) => s.get(eid));
+    if (values.includes(undefined)) continue;
+    values.sort((a, b) => a - b);
+    const value = values[Math.floor(values.length / 2)];
+    const row = { eid, value };
+    if (values.length === 3) {
+      row.min = values[0];
+      row.max = values[2];
+      if (row.max > 2 * value) spikes.push(row);
+    }
+    ranked.push(row);
+  }
+  if (!ranked.length) throw Error("NO_TIMINGS");
+  const result = {
+    source: "RenderDoc replay",
+    unit: "Seconds",
+    samples: ranked.length,
+    top: ranked.sort((a, b) => b.value - a.value).slice(0, 10),
+  };
+  if (runs.length === 3)
+    Object.assign(result, {
+      runs: 3,
+      statistic: "median",
+      spikes: spikes.sort((a, b) => b.max - a.max).slice(0, 5),
+    });
+  return result;
+}
+export async function replay(
+  file,
+  id,
+  run = invoke,
+  detail,
+  root,
+  timingRuns = 1,
+) {
   const call = (...args) => run(["--session", "oa-" + id, ...args]);
   const json = async (...args) => JSON.parse(await call(...args, "--json"));
   let stage = "OPEN";
@@ -108,25 +161,21 @@ export async function replay(file, id, run = invoke, detail, root) {
         !counters.some((c) => c.name === "GPU Duration" && c.unit === "Seconds")
       )
         throw Error();
-      const { rows } = await json("counters", "--name", "GPU Duration");
-      const samples = rows.filter(
-        (r) =>
-          r.counter === "GPU Duration" &&
-          r.unit === "Seconds" &&
-          count(r.eid) &&
-          Number.isFinite(r.value) &&
-          r.value >= 0,
-      );
-      if (!samples.length) throw Error();
-      frame.duration = {
-        source: "RenderDoc replay",
-        unit: "Seconds",
-        samples: samples.length,
-        top: samples
-          .sort((a, b) => b.value - a.value)
-          .slice(0, 10)
-          .map((r) => ({ eid: r.eid, value: r.value })),
-      };
+      const sample = async () =>
+        (await json("counters", "--name", "GPU Duration")).rows;
+      const first = await sample();
+      frame.duration = rankDurations([first]);
+      if (timingRuns === 3) {
+        try {
+          frame.duration = rankDurations([
+            first,
+            await sample(),
+            await sample(),
+          ]);
+        } catch {
+          frame.warnings.push("TIMING_REPEATS_UNAVAILABLE");
+        }
+      }
     } catch {
       frame.warnings.push("GPU_DURATION_UNAVAILABLE");
     }

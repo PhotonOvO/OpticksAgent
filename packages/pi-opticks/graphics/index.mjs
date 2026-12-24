@@ -62,6 +62,7 @@ export function inspect(input, id, root) {
       undefined,
       input.detail,
       root,
+      input.timingRuns,
     );
     await verify();
     if (sha256 !== (await fingerprint(input.file)))

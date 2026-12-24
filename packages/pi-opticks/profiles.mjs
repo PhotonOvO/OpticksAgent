@@ -1,3 +1,4 @@
+import { probe } from "./graphics/investigation.mjs";
 import { frameTools } from "./graphics/index.mjs";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -6,6 +7,7 @@ import { int, obj } from "@earendil-works/pi-schema";
 
 const output = (text) => ({ output: [{ type: "text", text }] });
 export const tools = [
+  probe,
   ...frameTools,
   defineTool({
     name: "host_clock",
@@ -89,6 +91,10 @@ export function compose({ name, requested }, route, attached = false) {
         skills: [...base.skills, "frame-analysis"],
       }
     : base;
+  if (attached === "investigate") {
+    p.tools.push(probe.name);
+    p.skills.push("gpu-investigation");
+  }
   const skills = ["evidence", ...p.skills].map((id) => {
     const text = readFileSync(
       new URL("./skills/" + id + "/SKILL.md", import.meta.url),

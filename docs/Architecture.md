@@ -19,7 +19,9 @@
 
 Pi 扩展将 /gpu 的本地路径相对于当前 cwd 解析，Host 校验格式并记录文件大小、修改时间和实际路径。opticks.dispatch 的回放分支在事务外执行，完成后将有界摘要及 SHA-256 作为 Durable 任务结果提交。graphics/index.mjs 负责适配器选择、同一 Host 串行回放、指纹校验、报告与 Pi Tools。graphics/renderdoc.mjs 负责 Windows rdc-cli 的具名会话、JSON 解析、单位校验和可选能力降级。新增适配器时按扩展名登记，返回相同帧摘要，并保留设备特有指标的来源和单位。
 
-/bg --capture 在当前工作树按唯一前缀寻找已完成的回放，将摘要复制到新会话的 opticks.frame 文档。只有这个 graphics 会话获得八个只读工具和 frame-analysis 技能。模型无法指定文件、命令、会话 ID 或启动 GPU 工作。任务恢复时读取已提交摘要，未提交的回放可能重新执行。外部进程和 GPU 状态不随 Durable 事务保存。
+/bg --capture 在当前工作树按唯一前缀寻找已完成的回放，将摘要复制到新会话的 opticks.frame 文档。该 graphics 会话获得八个只读工具和 frame-analysis 技能，仅能读取快照。任务恢复时读取已提交摘要，未提交的回放可能重新执行。外部进程和 GPU 状态不随 Durable 事务保存。
+
+带问题的 /gpu 通过同一个 opticks.dispatch 完成初始回放，原子提交帧摘要、调查文档与模型请求。只有该会话额外获得 capture_investigate 和 gpu-investigation 技能。graphics/investigation.mjs 将文件指纹、路径、检查额度和导出路径保留在当前会话的私有 Durable 文档中。模型只传 EID 与纹理 ID。Host 对重新打开的文件核对大小、修改时间和 SHA-256，纹理仅允许来自选中事件的描述符或关联 Pass 附件。重复检查复用已有结果。中断后同一工具任务可以重新执行未完成的回放，因此可能留下额外的本地导出文件。每个会话最多四组不同的检查。
 
 graphics/event.mjs 校验 EID 和导出选项，按指定事件读取反射、绑定和调用次数。graphics/capture.mjs 处理本地预设和帧结构对比。/gpu-grab 只允许用户指定预设名，Host 保存配置指纹，首次启动前独占创建任务目录，完成后记录抓帧文件。恢复时若没有完成记录则报告中断，避免重复启动程序。/gpu-event 与 /gpu-diff 读取已有任务的证据，事件导出的文件和路径从模型会话剔除。
 

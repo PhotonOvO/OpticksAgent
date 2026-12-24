@@ -26,7 +26,7 @@ export function parseEvent(value) {
   return options;
 }
 const clean = (value) =>
-  String(value ?? "")
+  (/[\\/]/.test(value) ? "[redacted]" : String(value ?? ""))
     .replace(/[\x00-\x1f\x7f-\x9f]/g, " ")
     .slice(0, 120);
 const number = (n) => (Number.isSafeInteger(n) ? n : null);

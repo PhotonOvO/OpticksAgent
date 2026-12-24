@@ -78,11 +78,20 @@ async function investigate() {
   assert.ok(
     live && file && process.env.OPTICKS_RDC_EXE && !/["\x00-\x1f]/.test(file),
   );
+  if (process.env.OPTICKS_TEST_RESEARCH === "1")
+    assert.ok(
+      process.env.OPTICKS_TEST_PROJECT &&
+        !/["\x00-\x1f]/.test(process.env.OPTICKS_TEST_PROJECT),
+    );
   const initial = await terminal(async (view, enter) => {
     await enter(
       '/gpu "' +
         file +
-        '" 这帧最耗时的操作是什么？检查最昂贵绘制的输入绑定和输出纹理，判断是否存在着色器瓶颈，给出证据。',
+        (process.env.OPTICKS_TEST_RESEARCH === "1"
+          ? '" --source "' +
+            process.env.OPTICKS_TEST_PROJECT +
+            '" 研究这帧的渲染方案，调查关键资源的生产与消费，提取中间纹理，分析性能，区分证据与推测。'
+          : '" 这帧最耗时的操作是什么？检查最昂贵绘制的输入绑定和输出纹理，判断是否存在着色器瓶颈，给出证据。'),
     );
     await poll(() => view().includes("已交给后台"));
     return observe();
@@ -106,11 +115,18 @@ async function investigate() {
     item.evidence,
     trace.events.filter((e) => e.event === "probe"),
   );
+  if (process.env.OPTICKS_TEST_RESEARCH === "1") {
+    assert.equal(item.analysis.workflow, "research");
+    assert.ok(trace.profile.skills.includes("rendering-research"));
+    assert.match(item.evidence.join("\n"), /源码 · unverified/);
+  }
   assert.equal(item.model, "gpt-6.3-astra");
   assert.ok(trace.events.some((e) => e.event === "probe" && e.exports > 0));
   await terminal(async (view, enter) => {
     await enter("/report " + task.id.slice(0, 8));
-    await poll(() => view().includes("texture.png"));
+    await poll(
+      () => view().includes("texture.png") && view().includes("完整报告"),
+    );
   });
   return initial;
 }

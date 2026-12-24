@@ -50,7 +50,24 @@ pi
 
 附带问题会使用 Pi 的 OpenAI 订阅登录和 Astra，不回退到其他服务。问题、帧摘要、事件标签、绑定名、Shader 入口和反射、计数器、纹理尺寸及通道极值可能发给模型。文件参数、本地导出路径、PNG、原始帧、Buffer 和 Shader 源码不会作为工具结果发送。模型没有看到图像像素，不能据此确认视觉效果。
 
-Host 先回放并尝试采集三次 GPU Duration，按三次均有效的事件中位数排序，另列最大值超过中位数两倍的尖峰。重复采样失败会标记警告。Astra 可以在四轮预算内选择最多四组不同的事件与纹理，细查后再追踪输入。RenderDoc 按任务串行执行。收到提交提示即可关闭 Pi。回到同一工作树用 /tasks 查看进度，/trace 查看 EID 和导出数量，/report 查看结论、统计和本地 PNG 路径。只分析首个 mip 和切片。默认输出取对应 Pass 的首个颜色目标，缺少时尝试深度目标。无附件的事件可能没有可导出的纹理。
+Host 先回放并尝试采集三次 GPU Duration，按三次均有效的事件中位数排序，另列最大值超过中位数两倍的尖峰。重复采样失败会标记警告。Astra 可以在四轮预算内选择最多四组不同的事件与纹理，细查后再追踪输入。RenderDoc 按任务串行执行。收到提交提示即可关闭 Pi。回到同一工作树用 /tasks 查看进度，/trace 查看 EID 和导出数量，/report 查看结论、统计和本地 PNG 路径。调查完成后，/report 会在本地 Durable 状态目录保存完整文本报告，末尾列出报告和纹理路径。只分析首个 mip 和切片。默认输出取对应 Pass 的首个颜色目标，缺少时尝试深度目标。无附件的事件可能没有可导出的纹理。
+
+### 跨项目调查与渲染研究
+
+在 Pi TUI 输入以下任一问题。路径中的空格需用双引号包围，选项写在抓帧路径之后、问题之前。
+
+~~~
+/gpu "captures/game.rdc" 研究角色渲染方案，找出关键 Pass、上下游纹理和耗时
+/gpu "captures/game.rdc" 这是一个 Unity URP 项目，为什么透明物体发黑？
+/gpu "captures/game.rdc" --engine ue 研究这帧 GI 的生产和消费链
+/gpu "captures/game.rdc" --source "../renderer" --revision abc1234 分析 GPU Driven 的剔除和绘制
+~~~
+
+- 默认只读指定抓帧。不会搜索当前项目源码或根据文件名猜引擎。可用 --engine 指定 unity、urp、hdrp、ue、opticks、custom 或 unknown。帧内推断要求至少两类不同信号，提示与推断冲突时采用通用指南。/trace 显示本次追加的引擎、API 与研究技能。
+- 仅 --source 显式绑定本地 Git 仓库根目录。提交时固定 HEAD，忽略工作区修改。可用 --revision 给出抓帧版本的 7 至 40 位提交前缀。declared-match 仅表示用户声明与 HEAD 一致，unverified 表示未提供版本。revision-mismatch 或 unavailable 时继续分析帧，跳过源码匹配。scan-failed 表示本地检索失败。
+- 从着色器入口、Pass 名和绑定名选取最多 32 个标识符，在已提交的常见 Shader、C++ 与 C# 文件中查找同名词。模型只收到版本匹配状态、帧内符号与命中次数。/report 在本地列出每个符号前三处文件和行号。不要把路径或私密源码写进问题正文。
+- 依赖图最多 48 条边，每条最多 12 个资源。对最多 4 个高频资源采集使用历史，超过 24 条时保留首尾各 12 条。关注同名 Pass 和屏障，结合事件类型、实际绑定和纹理统计复核。没有足够数据时不能推断完整管线或断言某种渲染技术。
+- 运行真实研究验收需要设置 OPTICKS_TEST_RDC、OPTICKS_RDC_EXE、OPTICKS_TEST_RESEARCH=1 和 OPTICKS_TEST_PROJECT（本地 Git 根目录），然后执行 npm run test:gpu:live。该测试使用 Pi 订阅并保留本地证据。
 
 不附问题时，/gpu 仅在本地回放，无需模型凭据。相对路径以 Pi 当前目录为准，支持带空格的路径。以下编号替换成 /tasks 中对应的唯一前缀。
 

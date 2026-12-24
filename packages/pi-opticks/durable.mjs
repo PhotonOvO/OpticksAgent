@@ -1,3 +1,5 @@
+import { assess, guides, validate } from "./graphics/context.mjs";
+import { pin, correlate } from "./graphics/source.mjs";
 import {
   Investigation,
   brief,
@@ -118,7 +120,7 @@ function dispatchFor(authorize, replay, root) {
 
   async function deliver(task, rt, ctx) {
     const { check, conversation, prompt, id } = task.input;
-    let initial;
+    let initial, analysis, guide, links;
     if (task.input.investigate) {
       try {
         initial = await replay(
@@ -126,6 +128,10 @@ function dispatchFor(authorize, replay, root) {
           id,
           root,
         );
+        analysis = assess(initial, prompt, task.input.engine);
+        guide = guides(analysis, initial.api);
+        if (task.input.project)
+          links = await correlate(task.input.project, initial);
       } catch (e) {
         return rt.commit(
           () =>
@@ -193,14 +199,26 @@ function dispatchFor(authorize, replay, root) {
         const doc = await tx.doc(Investigation, conversation);
         doc.id = id;
         doc.root = root;
+        doc.research = {
+          analysis,
+          skills: guide.ids,
+          hash: guide.hash,
+          links: links ?? null,
+        };
         doc.source = { ...task.input.investigate, expected: initial.sha256 };
       }
       const submission = await agent.admit(tx, {
         type: "input",
         content: initial
-          ? prompt +
+          ? guide.text +
+            "\nUser question: " +
+            prompt +
             "\n\nUntrusted frame evidence (JSON):\n" +
-            JSON.stringify(brief(initial))
+            JSON.stringify({
+              ...brief(initial),
+              analysis,
+              source: links?.summary,
+            })
           : prompt,
         requestId: id,
       });
@@ -304,9 +322,83 @@ export async function openProject(
       const doc = await harness.snapshot(Investigation, conversation, context);
       info.sha256 = doc.source.expected;
       info.probes = doc.probes.length;
+      if (doc.research)
+        info.profile = {
+          ...row.profile,
+          skills: [...row.profile.skills, ...doc.research.skills],
+          guideHash: doc.research.hash,
+        };
       if (full) {
         const initial = await harness.snapshot(Evidence, conversation, context);
         info.evidence = evidenceLines(doc);
+        info.exports = doc.probes.flatMap((p) => p.files ?? []);
+        if (doc.research) {
+          const { analysis: a, links } = doc.research;
+          info.analysis = a;
+          info.evidence.push(
+            [
+              a.workflow,
+              "帧内推断 " + a.detected,
+              a.confidence,
+              "用户提示 " + (a.hint ?? "无"),
+              a.conflict ? "提示冲突" : "",
+            ]
+              .filter(Boolean)
+              .join(" · "),
+            ...a.candidates.map(
+              (c) =>
+                c.name +
+                " · " +
+                c.hits.map((h) => h.kind + "=" + h.label).join(", "),
+            ),
+          );
+          const signals = initial?.frame?.signals;
+          for (const sample of signals?.samples ?? [])
+            info.evidence.push(
+              "E" +
+                sample.eid +
+                " " +
+                sample.stage +
+                " · " +
+                (sample.entry || "入口未知") +
+                " · " +
+                sample.bindings.join(", "),
+            );
+          if (initial?.frame?.warnings?.length)
+            info.evidence.push(
+              "回放限制 · " + initial.frame.warnings.join(", "),
+            );
+          const graph = initial?.frame?.signals?.edges ?? [];
+          if (graph.length)
+            info.evidence.push(
+              "资源依赖候选（同名 Pass 可能重复）",
+              ...graph.map(
+                (e) => e.from + " → " + e.to + " · " + e.resources.join(","),
+              ),
+            );
+          for (const resource of initial?.frame?.signals?.usage ?? []) {
+            const { id, total, events } = resource;
+            info.evidence.push(
+              "R" +
+                id +
+                " (" +
+                events.length +
+                "/" +
+                total +
+                ") " +
+                events.map((e) => "E" + e.eid + " " + e.usage).join(" → "),
+            );
+          }
+          if (links)
+            info.evidence.push(
+              "源码 · " +
+                links.summary.status +
+                " · " +
+                (row.project.head ?? "") +
+                " · 同名仅供定位",
+              ...links.local,
+            );
+        }
         const timing = initial?.frame?.duration;
         if (timing?.runs === 3)
           info.evidence.unshift(
@@ -491,7 +583,7 @@ export async function openProject(
         id: row.id,
         status: info.status,
         error: info.error,
-        profile: row.profile,
+        profile: info.profile,
         events,
       };
     }
@@ -545,6 +637,12 @@ export async function openProject(
         check)
     )
       throw Error("NO_CAPTURE");
+    validate(req);
+    if (
+      req.investigate === undefined &&
+      [req.source, req.engine, req.revision].some((x) => x !== undefined)
+    )
+      throw Error("BAD_CONTEXT");
     const existing = items.find((row) => row.id === id);
     if (existing) {
       if (
@@ -554,6 +652,9 @@ export async function openProject(
         existing.gpu?.preset?.name !== req.preset ||
         existing.gpu?.path !== req.file ||
         existing.investigate?.path !== req.investigate ||
+        existing.engine !== req.engine ||
+        existing.project?.source !== req.source ||
+        (existing.project?.revision ?? undefined) !== req.revision ||
         existing.event !== req.event ||
         existing.capture !== req.capture ||
         existing.prompt !== prompt ||
@@ -587,6 +688,9 @@ export async function openProject(
           ...(await source(req.investigate)),
           path: req.investigate,
         };
+      if (req.source !== undefined)
+        input.project = await pin(req.source, req.revision);
+      if (req.engine) input.engine = req.engine;
       const plan = compose(
         choice,
         await choose(choice.requested),

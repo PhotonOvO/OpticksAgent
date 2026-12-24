@@ -80,9 +80,15 @@ test("one question starts replay, then Durable admits bounded EID investigation 
     }
     const row = await read();
     assert.equal(row.status, "done");
+    assert.equal(row.analysis.detected, "unknown");
+    assert.equal(row.analysis.workflow, "performance");
+    assert.ok(row.profile.skills.includes("engine-unknown"));
+    assert.ok(row.profile.skills.includes("api-vulkan"));
+    await assert.rejects(project.query({ ...req, source: dir }), /CONFLICT/);
     assert.equal(row.probes, 1, row.result);
     assert.match(row.result, /textureStats/);
     assert.match(row.evidence.join(" "), /private.png/);
+    assert.deepEqual(row.exports,["private.png"]);
     assert.equal(calls[1].expected, "fixture");
     assert.equal(calls[1].detail.eid, 294);
     assert.doesNotMatch(

@@ -25,6 +25,7 @@ export function brief(frame) {
     events,
     drawCalls,
     passCount,
+    signals: frame.signals,
     duration,
     warnings,
     passes: frame.passes.slice(0, 32),

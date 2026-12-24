@@ -1,10 +1,13 @@
+import { options as gpuOptions } from "./graphics/context.mjs";
 import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import type {
   ExtensionAPI,
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import { request } from "./ipc.mjs";
+import { writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { project, request } from "./ipc.mjs";
 
 type Row = {
   gpu?: boolean;
@@ -216,17 +219,36 @@ export default function opticks(pi: ExtensionAPI) {
           op: "report",
           id: args.trim(),
         });
-        ctx.ui.notify(
-          [
-            label(item),
-            item.model,
-            clean(item.result ?? ""),
-            ...(item.evidence ?? []).map(clean),
-          ]
-            .filter(Boolean)
-            .join("\n"),
-          "info",
-        );
+        const evidence: string[] = (item.evidence ?? []).map(clean);
+        const body = [
+          label(item),
+          item.model,
+          clean(item.result ?? ""),
+          ...evidence,
+        ]
+          .filter(Boolean)
+          .join("\n");
+        let footer = "";
+        if (item.investigating && item.status === "done") {
+          const digest = createHash("sha256").update(body).digest("hex");
+          const file = resolve(
+            project(ctx.cwd).dir,
+            "report-" + digest.slice(0, 20) + ".txt",
+          );
+          try {
+            await writeFile(file, body, { flag: "wx", mode: 0o600 }).catch(
+              (error) => {
+                if (error.code !== "EEXIST") throw error;
+              },
+            );
+            footer = "完整报告 · " + file;
+          } catch {
+            footer = "本地报告写入失败，可再次运行 /report。";
+          }
+          const textures = (item.exports ?? []).map(clean);
+          footer = [footer, ...textures].join("\n");
+        }
+        ctx.ui.notify([body, footer].filter(Boolean).join("\n"), "info");
       } catch (e) {
         ctx.ui.notify(explain(e), "warning");
       }
@@ -318,11 +340,23 @@ export default function opticks(pi: ExtensionAPI) {
           "info",
         );
       const path = resolve(ctx.cwd, file);
-      if (match?.[3])
-        return submit(ctx, match[3], 0, false, {
+      if (match?.[3]) {
+        let parsed;
+        try {
+          parsed = gpuOptions(match[3], ctx.cwd);
+        } catch {
+          return ctx.ui.notify(
+            "用法 /gpu 文件.rdc [--engine unity|urp|hdrp|ue|opticks|custom|unknown] [--source 目录 [--revision SHA]] 问题",
+            "warning",
+          );
+        }
+        const { prompt, ...params } = parsed;
+        return submit(ctx, prompt, 0, false, {
+          ...params,
           profile: "graphics",
           investigate: path,
         });
+      }
       await submit(ctx, "RenderDoc · GPU Capture", 0, false, { file: path });
     },
   });

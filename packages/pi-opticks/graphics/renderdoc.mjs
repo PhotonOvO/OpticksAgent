@@ -1,3 +1,4 @@
+import { signals } from "./context.mjs";
 import { eventDetail } from "./event.mjs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -32,7 +33,7 @@ export async function invoke(args, cwd) {
 }
 const count = (n) => Number.isSafeInteger(n) && n >= 0;
 const label = (s) =>
-  String(s ?? "")
+  (/[\\/]/.test(s) ? "[redacted]" : String(s ?? ""))
     .replace(/[\x00-\x1f\x7f-\x9f]/g, " ")
     .slice(0, 100);
 export function rankDurations(runs) {
@@ -194,6 +195,8 @@ export async function replay(
         frame.warnings.push("EVENT_NAMES_UNAVAILABLE");
       }
     }
+    if (!detail && timingRuns === 3)
+      frame.signals = await signals(frame, json, label);
     if (detail) {
       stage = "EVENT";
       await eventDetail(detail, root, call, json, frame);

@@ -116,6 +116,12 @@ export function makeProbe(replay = inspect) {
           error: [
             "CAPTURE_CHANGED",
             "RDC_UNKNOWN_EVENT",
+            "GPUDEBUG_UNKNOWN_EVENT",
+            "XCTRACE_UNKNOWN_EVENT",
+            "METALPERFTRACE_UNKNOWN_EVENT",
+            "GPUDEBUG_NOT_CONFIGURED",
+            "XCTRACE_NOT_CONFIGURED",
+            "METALPERFTRACE_NOT_CONFIGURED",
             "BAD_CAPTURE",
           ].includes(e.message)
             ? e.message

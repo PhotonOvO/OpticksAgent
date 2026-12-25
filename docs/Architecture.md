@@ -17,7 +17,7 @@
 
 ### Graphics Tools
 
-Pi 扩展将 /gpu 的本地路径相对于当前 cwd 解析，Host 校验格式并记录文件大小、修改时间和实际路径。opticks.dispatch 的回放分支在事务外执行，完成后将有界摘要及 SHA-256 作为 Durable 任务结果提交。graphics/index.mjs 负责适配器选择、同一 Host 串行回放、指纹校验、报告与 Pi Tools。graphics/renderdoc.mjs 负责 Windows rdc-cli 的具名会话、JSON 解析、单位校验和可选能力降级。新增适配器时按扩展名登记，返回相同帧摘要，并保留设备特有指标的来源和单位。
+Pi 扩展将 /gpu 的本地路径相对于当前 cwd 解析，Host 校验格式（单文件 `.rdc`/`.atrc` 或目录包 `.gputrace`/`.trace`）并记录文件大小、修改时间和实际路径。opticks.dispatch 的回放分支在事务外执行，完成后将有界摘要及 SHA-256 作为 Durable 任务结果提交。graphics/index.mjs 负责适配器选择、同一 Host 串行回放、指纹校验、报告与 Pi Tools。graphics/renderdoc.mjs 负责 Windows rdc-cli，graphics/metal.mjs 负责 macOS gpudebug（`.gputrace`），graphics/xctrace.mjs 负责 macOS Xcode Instruments（`.trace`），graphics/metalperftrace.mjs 负责 macOS metalperftrace（`.atrc`）。新增适配器时按扩展名登记，返回相同帧摘要，并保留设备特有指标的来源和单位。
 
 /bg --capture 在当前工作树按唯一前缀寻找已完成的回放，将摘要复制到新会话的 opticks.frame 文档。该 graphics 会话获得八个只读工具和 frame-analysis 技能，仅能读取快照。任务恢复时读取已提交摘要，未提交的回放可能重新执行。外部进程和 GPU 状态不随 Durable 事务保存。
 

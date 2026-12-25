@@ -39,11 +39,11 @@ function describe(r: Row) {
     case "scheduled":
       return "等待 " + Math.max(0, Math.ceil((r.at - Date.now()) / 1000)) + "s";
     case "starting":
-      return r.investigating ? "RenderDoc 正在回放" : "启动中";
+      return r.investigating ? "正在分析 Capture" : "启动中";
     case "running":
       return (
         (r.investigating ? "已选 " + r.probes + " 项检查 · " : "") +
-        (r.gpu ? "RenderDoc" : (r.profile?.selected ?? "astra")) +
+        (r.gpu ? "Capture" : (r.profile?.selected ?? "astra")) +
         " 运行中 " +
         Math.max(0, seconds) +
         "s"
@@ -53,6 +53,16 @@ function describe(r: Row) {
     default:
       if (r.error === "RDC_NOT_CONFIGURED")
         return "请在 Windows 启动 Pi 前设置 OPTICKS_RDC_EXE 为 rdc.exe 的绝对路径";
+      if (r.error === "GPUDEBUG_NOT_CONFIGURED")
+        return "分析 .gputrace 需要 macOS 27+ 及 Apple gpudebug CLI（或设置 OPTICKS_GPUDEBUG_EXE）";
+      if (r.error === "GPUCAPTURE_NOT_CONFIGURED")
+        return "macOS 抓帧需要 macOS 27+ 及 Apple gpucapture CLI（目标进程需以 MTL_CAPTURE_ENABLED=1 启动）";
+      if (r.error === "GPUCAPTURE_PROCESS_NOT_FOUND")
+        return "未找到唯一匹配且启用了 MTL_CAPTURE_ENABLED=1 的 Metal 进程";
+      if (r.error === "XCTRACE_NOT_CONFIGURED")
+        return "分析 .trace 需要 macOS Xcode Instruments CLI（xcrun xctrace）";
+      if (r.error === "METALPERFTRACE_NOT_CONFIGURED")
+        return "分析 .atrc 需要 macOS metalperftrace CLI（/usr/bin/metalperftrace）";
       return "失败 " + line(r.error ?? "");
   }
 }
@@ -70,7 +80,8 @@ function explain(e: unknown) {
   if (code === "INCOMPATIBLE") return "仅支持同一适配器和图形 API 的对比。";
   if (code === "BAD_EVENT")
     return "用法 /gpu-event 编号 EID [ps|vs|cs] [rt] [texture=ID] [buffer=ID] [source]";
-  if (code === "BAD_CAPTURE") return "请选择本地可信的 .rdc 文件。";
+  if (code === "BAD_CAPTURE")
+    return "请选择本地可信的 .rdc、.gputrace、.trace 或 .atrc 文件。";
   if (code === "NO_CAPTURE")
     return "请指定已完成的 /gpu 任务唯一编号，需使用 graphics 角色。";
   if (code === "BAD_PROFILE") return "未知角色或模型，请用 /profiles 查看。";
@@ -325,18 +336,25 @@ export default function opticks(pi: ExtensionAPI) {
     },
   });
   pi.registerCommand("gpu", {
-    description: "/gpu 文件.rdc [问题] · 附问题时使用 Astra 自主调查",
+    description:
+      "/gpu 文件.(rdc|gputrace|trace|atrc) [问题] · 附问题时使用 Astra 自主调查",
     handler: async (args, ctx) => {
       const text = args.trim();
-      const match =
-        /^(?:"([^"]+\.rdc)"|([^"\s]+\.rdc))(?:\s+([\s\S]+))?$/i.exec(text);
-      const file =
+      const extRe = "\\.(?:rdc|gputrace|trace|atrc)/?";
+      const match = new RegExp(
+        `^(?:"([^"]+${extRe})"|([^"\\s]+${extRe}))(?:\\s+([\\s\\S]+))?$`,
+        "i",
+      ).exec(text);
+      const rawFile =
         match?.[1] ??
         match?.[2] ??
-        (!text.includes('"') && /\.rdc$/i.test(text) ? text : "");
+        (!text.includes('"') && new RegExp(extRe + "$", "i").test(text)
+          ? text
+          : "");
+      const file = rawFile.replace(/[\\/]+$/, "");
       if (!file)
         return ctx.ui.notify(
-          '用法 /gpu "路径.rdc" [问题]。无问题时仅本地回放，附问题时用 Astra 分析结构化证据。',
+          '用法 /gpu "路径.(rdc|gputrace|trace|atrc)" [问题]。无问题时仅本地回放/解析，附问题时用 Astra 分析结构化证据。',
           "info",
         );
       const path = resolve(ctx.cwd, file);
@@ -346,7 +364,7 @@ export default function opticks(pi: ExtensionAPI) {
           parsed = gpuOptions(match[3], ctx.cwd);
         } catch {
           return ctx.ui.notify(
-            "用法 /gpu 文件.rdc [--engine unity|urp|hdrp|ue|opticks|custom|unknown] [--source 目录 [--revision SHA]] 问题",
+            "用法 /gpu 文件.(rdc|gputrace|trace|atrc) [--engine unity|urp|hdrp|ue|opticks|custom|unknown] [--source 目录 [--revision SHA]] 问题",
             "warning",
           );
         }
@@ -357,28 +375,54 @@ export default function opticks(pi: ExtensionAPI) {
           investigate: path,
         });
       }
-      await submit(ctx, "RenderDoc · GPU Capture", 0, false, { file: path });
+      const kind = /\.gputrace$/i.test(file)
+        ? "Metal"
+        : /\.trace$/i.test(file)
+          ? "Instruments"
+          : /\.atrc$/i.test(file)
+            ? "MetalPerfTrace"
+            : "RenderDoc";
+      await submit(ctx, kind + " · GPU Capture", 0, false, { file: path });
     },
   });
   pi.registerCommand("bg", {
     description:
-      "后台任务 · /bg [--capture 编号] [--profile 角色] [--model 模型] [--after 秒] 需求",
+      "后台任务 · /bg [--capture 编号|文件.(rdc|gputrace|trace|atrc)] [--engine ...] [--source 目录 [--revision SHA]] [--profile 角色] [--model 模型] [--after 秒] 需求",
     handler: async (args, ctx) => {
       let text = args.trim();
       const options: Record<string, string> = {};
       while (text.startsWith("--")) {
-        const match = /^--(profile|model|after|capture)\s+(\S+)\s+/.exec(text);
+        const match =
+          /^--(profile|model|after|capture|engine|source|revision)\s+(?:"([^"]+)"|(\S+))\s+/.exec(
+            text,
+          );
+        const val = match?.[2] ?? match?.[3];
         if (
           !match ||
+          !val ||
           Object.hasOwn(options, match[1]) ||
-          (match[1] === "after" && !/^\d+$/.test(match[2]))
+          (match[1] === "after" && !/^\d+$/.test(val))
         )
           return ctx.ui.notify(
-            "用法 /bg [--capture 编号] [--profile 角色] [--model 模型] [--after 秒] 需求。参考 /profiles。",
+            '用法 /bg [--capture 编号|"路径.(rdc|gputrace|trace|atrc)"] [--engine ...] [--source 目录 [--revision SHA]] [--profile 角色] [--model 模型] [--after 秒] 需求。参考 /profiles。',
             "info",
           );
-        options[match[1]] = match[2];
+        options[match[1]] = val;
         text = text.slice(match[0].length);
+      }
+      const captureExt = /\.(?:rdc|gputrace|trace|atrc)[\\/]*$/i;
+      if (options.capture && captureExt.test(options.capture)) {
+        const filePath = resolve(
+          ctx.cwd,
+          options.capture.replace(/[\\/]+$/, ""),
+        );
+        if (options.source) options.source = resolve(ctx.cwd, options.source);
+        const { after, capture: _drop, ...rest } = options;
+        return submit(ctx, text, Number(after ?? 0), false, {
+          ...rest,
+          profile: rest.profile ?? "graphics",
+          investigate: filePath,
+        });
       }
       if (options.capture) options.profile ??= "graphics";
       const { after, ...choice } = options;

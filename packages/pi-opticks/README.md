@@ -18,17 +18,34 @@ pi
 | /bg-check 30 | 离线延迟 30 秒，返回实际唤醒时间和宿主 PID |
 | /bg 给出排查 TAA 拖影的三个对照实验 | 使用订阅模型 GPT-6.3 Astra 后台回答 |
 | /bg --after 45 请调用 host_clock 并返回 UTC 时间 | 延迟 45 秒再发起模型请求 |
-| /gpu 文件.rdc 问题 | 通过 Astra 订阅自主选择事件并调用本地 RenderDoc |
-| /gpu 文件.rdc | 本地回放可信的 Capture |
+| /gpu 文件.(rdc\|gputrace\|trace\|atrc) 问题 | 通过 Astra 订阅自主分析 RenderDoc / Xcode Metal / Instruments / MetalPerfTrace 捕获 |
+| /gpu 文件.(rdc\|gputrace\|trace\|atrc) | 本地回放/解析可信的 Capture |
 | /gpu-grab 预设名 | 启动预设应用并抓帧 |
 | /gpu-event 编号 EID | 详查指定事件 |
 | /gpu-diff 编号A 编号B | 对比两份回放摘要 |
-| /bg --capture 编号 问题 | 授权模型读取指定回放的结构化摘要 |
+| /bg --capture 编号\|文件.(rdc\|gputrace\|trace\|atrc) 问题 | 授权后台 `graphics` Agent 读取指定回放编号，或直接传入本地 Capture 文件自动分析 |
 | /tasks | 查看最近 25 个任务以及较早的活动任务 |
 | /report | 查看最新任务 |
 | /report 任务编号 | 查看指定结果，接受唯一前缀 |
 
 看到“已交给后台”才代表提交已经持久化。已有任务时，输入框上方显示进度或最近结果的摘要，长结果通过 /report 查看。状态刷新间隔约 1.5 秒。任务按 Git 工作树根目录区分，非 Git 项目按启动目录区分。使用同一用户、同一工作树和相同数据目录重新打开即可找回。
+
+## Apple Metal / Instruments / MetalPerfTrace（macOS）
+
+除 Windows RenderDoc（`.rdc`）外，在 macOS 上 `/gpu` 按扩展名自动分发到 Apple 官方命令行工具（无需额外环境变量，也支持用 `OPTICKS_GPUDEBUG_EXE` / `OPTICKS_XCTRACE_EXE` / `OPTICKS_METALPERFTRACE_EXE` 指定绝对路径）：
+
+| 扩展名 | 后端工具 | 分析内容与 Agent 流程 |
+| --- | --- | --- |
+| `.gputrace` | `/usr/bin/gpudebug`（macOS 27+） | 目录包校验与指纹；自动 `profile load` / `profile run`，按 encoder `stageMs` 排序分账、硬信号（Partial Render / Register L1 溢出）、compute 粒度检查、帧级 occupancy/LLC/bandwidth；`/gpu-event` 与 `capture_investigate` 通过 `:d` 跨树读取真实 shader 绑定并导出 color0/depth/`@texN` PNG |
+| `.trace` | `/usr/bin/xcrun xctrace` | 目录包校验与指纹；解析 TOC 与关键表（温控 `SystemThermalState`、电池功耗 `SystemPowerLevel`、进程 CPU%、`potential-hangs`、`metal-gpu-intervals`、`OSSignpostIntervals` 等）；`/gpu-event` 按 EID 下钻对应 schema 明细行 |
+| `.atrc` | `/usr/bin/metalperftrace` | 单文件校验与指纹；通过 `metalperftrace overview --json --include-state-transitions` 解析进程内存/Metal 占用/CPU P-E 核分布/磁盘 I/O，以及每个 Metal Layer 的 FPS、Frame-On-Glass、CPU Begin-to-Present、On-GPU、Next Drawable Wait、Shader Compilation 与 MetalFX 统计 |
+
+~~~text
+/bg --capture "/path/to/Frame.gputrace" 研究这帧的渲染流程、Pass 依赖关系和最慢瓶颈
+/bg --capture "/path/to/PowerProfiler.atrc" 总结帧率、卡顿尖峰、CPU/GPU 占比和 MetalFX 表现
+/bg --capture "/path/to/System.trace" 检查是否存在温控降频、Hang 或 CPU 热点
+/bg --capture "captures/Cornell Box.rdc" 这帧慢在哪里？
+~~~
 
 ## RenderDoc
 

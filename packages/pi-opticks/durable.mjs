@@ -1,4 +1,9 @@
-import { assess, guides, validate } from "./graphics/context.mjs";
+import {
+  assess,
+  classifyWorkflow,
+  guides,
+  validate,
+} from "./graphics/context.mjs";
 import { pin, correlate } from "./graphics/source.mjs";
 import {
   Investigation,
@@ -124,7 +129,11 @@ function dispatchFor(authorize, replay, root) {
     if (task.input.investigate) {
       try {
         initial = await replay(
-          { ...task.input.investigate, timingRuns: 3 },
+          {
+            ...task.input.investigate,
+            timingRuns: 3,
+            workflow: classifyWorkflow(prompt),
+          },
           id,
           root,
         );
@@ -138,8 +147,15 @@ function dispatchFor(authorize, replay, root) {
             terminal({
               error: [
                 "RDC_NOT_CONFIGURED",
+                "GPUDEBUG_NOT_CONFIGURED",
+                "GPUCAPTURE_NOT_CONFIGURED",
+                "XCTRACE_NOT_CONFIGURED",
+                "METALPERFTRACE_NOT_CONFIGURED",
                 "CAPTURE_CHANGED",
                 "RDC_OPEN_FAILED",
+                "GPUDEBUG_OPEN_FAILED",
+                "XCTRACE_TOC_FAILED",
+                "METALPERFTRACE_OVERVIEW_FAILED",
               ].includes(e.message)
                 ? e.message
                 : "REPLAY_FAILED",
@@ -159,9 +175,12 @@ function dispatchFor(authorize, replay, root) {
         };
       } catch (e) {
         result = {
-          error: /^(RDC_[A-Z_]+|BAD_CAPTURE|CAPTURE_CHANGED)$/.test(e.message)
-            ? e.message
-            : "REPLAY_FAILED",
+          error:
+            /^((RDC|GPUDEBUG|GPUCAPTURE|XCTRACE|METALPERFTRACE)_[A-Z_]+|BAD_CAPTURE|CAPTURE_CHANGED)$/.test(
+              e.message,
+            )
+              ? e.message
+              : "REPLAY_FAILED",
           started,
           finished: Date.now(),
         };

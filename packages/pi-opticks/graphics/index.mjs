@@ -1,31 +1,78 @@
 import { grab } from "./capture.mjs";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { realpath, stat } from "node:fs/promises";
-import { extname, isAbsolute } from "node:path";
+import { lstat, readdir, realpath, stat } from "node:fs/promises";
+import { extname, isAbsolute, join, relative } from "node:path";
 import { defineDoc, defineTool } from "@earendil-works/pi-durable";
 import { obj } from "@earendil-works/pi-schema";
 import { replay } from "./renderdoc.mjs";
+import { replay as replayMetal } from "./metal.mjs";
+import { replay as replayXctrace } from "./xctrace.mjs";
+import { replay as replayMetalPerfTrace } from "./metalperftrace.mjs";
 
-const adapters = new Map([[".rdc", replay]]);
+const adapters = new Map([
+  [".rdc", replay],
+  [".gputrace", replayMetal],
+  [".trace", replayXctrace],
+  [".atrc", replayMetalPerfTrace],
+]);
+const bundles = new Set([".gputrace", ".trace"]);
+
+async function walkBundle(root) {
+  const files = [];
+  const stack = [root];
+  while (stack.length) {
+    const dir = stack.pop();
+    const entries = await readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      const full = join(dir, entry.name);
+      const ls = await lstat(full);
+      if (ls.isSymbolicLink()) throw Error("BAD_CAPTURE");
+      if (ls.isDirectory()) {
+        stack.push(full);
+      } else if (ls.isFile()) {
+        files.push({
+          rel: relative(root, full).replace(/\\/g, "/"),
+          full,
+          size: ls.size,
+          mtime: ls.mtimeMs,
+        });
+      }
+    }
+  }
+  files.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
+  return files;
+}
+
 export async function source(path) {
+  if (typeof path !== "string") throw Error("BAD_CAPTURE");
+  const normalized = path.replace(/[\\/]+$/, "");
+  const ext = extname(normalized).toLowerCase();
   if (
-    typeof path !== "string" ||
-    !isAbsolute(path) ||
-    /^[\\/]{2}/.test(path) ||
-    !adapters.has(extname(path).toLowerCase())
+    !isAbsolute(normalized) ||
+    /^[\\/]{2}/.test(normalized) ||
+    !adapters.has(ext)
   )
     throw Error("BAD_CAPTURE");
   try {
-    const file = await realpath(path);
+    const file = await realpath(normalized);
+    const resolvedExt = extname(file).toLowerCase();
+    if (/^[\\/]{2}/.test(file) || !adapters.has(resolvedExt)) throw Error();
     const s = await stat(file);
-    if (
-      !s.isFile() ||
-      !s.size ||
-      /^[\\/]{2}/.test(file) ||
-      !adapters.has(extname(file).toLowerCase())
-    )
-      throw Error();
+    if (bundles.has(resolvedExt)) {
+      if (!s.isDirectory()) throw Error();
+      const entries = await walkBundle(file);
+      if (!entries.length) throw Error();
+      let size = 0;
+      let mtime = s.mtimeMs;
+      for (const e of entries) {
+        size += e.size;
+        if (e.mtime > mtime) mtime = e.mtime;
+      }
+      if (!size) throw Error();
+      return { file, size, mtime };
+    }
+    if (!s.isFile() || !s.size) throw Error();
     return { file, size: s.size, mtime: s.mtimeMs };
   } catch {
     throw Error("BAD_CAPTURE");
@@ -33,6 +80,15 @@ export async function source(path) {
 }
 async function fingerprint(file) {
   const hash = createHash("sha256");
+  const ext = extname(file).toLowerCase();
+  if (bundles.has(ext)) {
+    const entries = await walkBundle(file);
+    for (const e of entries) {
+      hash.update(e.rel + "\0" + e.size + "\0");
+      for await (const data of createReadStream(e.full)) hash.update(data);
+    }
+    return hash.digest("hex");
+  }
   for await (const data of createReadStream(file)) hash.update(data);
   return hash.digest("hex");
 }
@@ -63,6 +119,7 @@ export function inspect(input, id, root) {
       input.detail,
       root,
       input.timingRuns,
+      input.workflow,
     );
     await verify();
     if (sha256 !== (await fingerprint(input.file)))
@@ -141,6 +198,7 @@ export function report(frame) {
     frame.adapter +
       " · " +
       frame.api +
+      (frame.device ? " · " + frame.device : "") +
       " · " +
       frame.events +
       " events · " +

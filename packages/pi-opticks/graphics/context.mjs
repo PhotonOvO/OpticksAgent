@@ -35,6 +35,18 @@ const families = {
   ue: /FBasePass(?:PS|VS)|FDeferredShadingSceneRenderer|UnrealEngine|Nanite|LumenScene|LumenScreenProbeGather|VirtualShadowMap|FSceneTextures/i,
   opticks: /Opticks|fragmentHdrMain|shadowCullingMain/i,
 };
+export function classifyWorkflow(prompt) {
+  const text = String(prompt ?? "");
+  return /研究|方案|渲染流程|渲染管线|技术|原理|架构|怎么实现|如何实现|rendering|pipeline|technique|\bgi\b|gpu[ -]?driven/i.test(
+    text,
+  )
+    ? "research"
+    : /耗时|瓶颈|性能|慢|slow|perf|hotspot|fps|帧率|功耗|温控|卡顿|hang/i.test(
+          text,
+        )
+      ? "performance"
+      : "visual";
+}
 export function assess(frame, prompt, engine) {
   const groups = {
     pass: frame.passes.map((p) => p.name),
@@ -79,14 +91,7 @@ export function assess(frame, prompt, engine) {
     family !== "unknown" &&
     detected !== "unknown" &&
     family !== detected;
-  const workflow =
-    /研究|方案|渲染流程|渲染管线|技术|原理|架构|怎么实现|如何实现|rendering|pipeline|technique|\bgi\b|gpu[ -]?driven/i.test(
-      prompt,
-    )
-      ? "research"
-      : /耗时|瓶颈|性能|慢|slow|perf|hotspot/i.test(prompt)
-        ? "performance"
-        : "visual";
+  const workflow = classifyWorkflow(prompt);
   return {
     workflow,
     hint: hint ?? null,
@@ -105,7 +110,9 @@ export function guides(context, api) {
       ? ["api-vulkan"]
       : /d3d|direct3d/i.test(api)
         ? ["api-d3d"]
-        : []),
+        : /metal/i.test(api)
+          ? ["api-metal"]
+          : []),
   ];
   const text = ids
     .map((id) =>

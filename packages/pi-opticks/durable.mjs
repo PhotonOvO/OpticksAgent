@@ -5,6 +5,7 @@ import {
   validate,
 } from "./graphics/context.mjs";
 import { pin, correlate } from "./graphics/source.mjs";
+import { bindDiagnostic } from "./graphics/diagnostic.mjs";
 import {
   Investigation,
   brief,
@@ -496,6 +497,22 @@ export async function openProject(
       if (!frame) throw Error("NO_CAPTURE");
       return { frame, row };
     };
+    if (req.op === "gpu-export") {
+      if (typeof req.id !== "string" || !req.id) throw Error("NO_MATCH");
+      const matches = items.filter((row) => row.id.startsWith(req.id));
+      if (matches.length !== 1) throw Error("NO_MATCH");
+      const [row] = matches;
+      if ((!row.gpu && !row.investigate) || (await describe(row)).status !== "done")
+        throw Error("NO_CAPTURE");
+      if (row.gpu) return bindDiagnostic((await loadFrame(req.id)).frame, req);
+      const { frame } = await harness.snapshot(Evidence, row.conversation, context);
+      const doc = await harness.snapshot(Investigation, row.conversation, context);
+      if (!frame || frame.sha256 !== doc.source.expected) throw Error("BAD_DIAGNOSTIC");
+      const details = doc.probes
+        .filter((p) => p.result?.event?.eid === p.eid && !p.result.error)
+        .map((p) => p.result);
+      return bindDiagnostic({ ...frame, details }, req, row.project);
+    }
     if (req.op === "gpu-diff")
       return {
         result: compare(

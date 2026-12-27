@@ -27,6 +27,8 @@ graphics/event.mjs 校验 EID 和导出选项，按指定事件读取反射、�
 
 后台分析和以下 V3 工程任务是独立的执行路径。V3 仍负责工作树隔离、验收与集成。
 
+两条路径可以通过[诊断文件](GraphicsWorkflow.md)显式传递信息。`graphics/diagnostic.mjs` 从已完成的 Durable 快照筛选事件、绑定、资源依赖和相对源码位置。`attach` 将它嵌入待审批阶段，`parsePlan` 校验声明的提交等于基线。阶段内的模型可读这些线索，控制器不据此生成命令、写权限或通过结论。
+
 ## V3 工程控制器
 
 ## 代码边界
@@ -43,6 +45,13 @@ graphics/event.mjs 校验 EID 和导出选项，按指定事件读取反射、�
 | src/store.ts | node:sqlite、单写者、事件链、撤销影响（下游仅重验）、计划演化校验和追加授权 |
 | src/workspace.ts | 隔离副本（独立或共享对象库）、复用 Worktree、写入边界终审、环境变量构建、命令超时和 Git 引用更新 |
 | src/cli.ts | 人工入口、审阅与交付；`status` 摘要含 `repairs`（`resolved` 标记已解决）与 `stopped`（最后停止状态与原因） |
+| src/benchmark.ts | 阶段累计测量、外部采集器与基线输入锁定、可选设备互斥、原始证据复算 |
+| src/verification | 有界图片解码、固定条件的帧时间及画质对比、离线候选排序 |
+| src/vision 和 src/shader | [图像序列诊断](Vision.md)、授权的视觉复核与 [SPIR-V 检查](Shader.md)。诊断仅提供线索 |
+| src/devices | [设备选择、执行机队列和产物检查](Devices.md)。候选须在执行机上独立准备 |
+| src/qa.ts 和 src/trials.ts | [测试向量、外部驱动与并行试验](QAAndTrials.md)。不同实现各有工作区、预算和证据，设备测量串行 |
+| src/research | [带来源的经验、文献研究和原型草案](Research.md)。研究审批与工程授权分开 |
+| src/supervisor.ts | 可选前台守护进程，核查写锁、授权、预算及恢复点，在可安全恢复时有界重启 |
 
 Pi 提供会话、工具和供应商接入，TypeScript 控制器持有跨会话状态。V3 CLI 独立运行，不依赖后台宿主。默认只对同一任务运行一个实施会话。方案竞争发生在同一问题的设计空间内。
 

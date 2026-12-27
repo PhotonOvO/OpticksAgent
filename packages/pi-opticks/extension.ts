@@ -77,6 +77,14 @@ function explain(e: unknown) {
   const code = e instanceof Error ? e.message : "";
   if (code === "BAD_PRESET")
     return "请配置 OPTICKS_CAPTURE_PRESETS 并选择有效的本地抓帧预设。";
+  if (code === "BAD_CONTEXT")
+    return "请指定本地 Git 仓库根目录和 7 至 40 位提交前缀。";
+  if (code === "REVISION_MISMATCH")
+    return "无法确认源码版本。请检查仓库 HEAD、声明的抓帧版本和原任务的源码绑定。";
+  if (code === "SOURCE_SCAN_FAILED")
+    return "检索固定版本的源码失败，未导出诊断。";
+  if (code === "BAD_DIAGNOSTIC")
+    return "回放快照缺少可用的帧指纹、Pass 或事件。";
   if (code === "INCOMPATIBLE") return "仅支持同一适配器和图形 API 的对比。";
   if (code === "BAD_EVENT")
     return "用法 /gpu-event 编号 EID [ps|vs|cs] [rt] [texture=ID] [buffer=ID] [source]";
@@ -301,6 +309,37 @@ export default function opticks(pi: ExtensionAPI) {
       const preset = args.trim();
       if (!preset) return ctx.ui.notify("用法 /gpu-grab 预设名", "info");
       await submit(ctx, "RenderDoc · " + preset, 0, false, { preset });
+    },
+  });
+  pi.registerCommand("gpu-export", {
+    description: "本地导出版本绑定的 GPU 诊断，供 V3 工程任务参考",
+    handler: async (args, ctx) => {
+      const m = /^([a-f0-9-]+)\s+--source\s+(?:"([^"]+)"|(\S+))\s+--revision\s+([a-fA-F0-9]{7,40})$/.exec(args.trim());
+      if (!m)
+        return ctx.ui.notify(
+          '用法 /gpu-export 编号 --source "仓库根目录" --revision 抓帧提交前缀',
+          "info",
+        );
+      try {
+        const { item } = await request(ctx.cwd, {
+          op: "gpu-export",
+          id: m[1],
+          source: resolve(ctx.cwd, m[2] ?? m[3]),
+          revision: m[4],
+        });
+        const file = resolve(project(ctx.cwd).dir, "gpu-" + randomUUID() + ".json");
+        try {
+          await writeFile(file, JSON.stringify(item), { flag: "wx", mode: 0o600 });
+        } catch {
+          return ctx.ui.notify("本地诊断文件写入失败。", "error");
+        }
+        ctx.ui.notify(
+          "仅供诊断，版本来自用户声明，符号命中不证明因果。包含相对源码路径，请在授权分享前检查。\n" + clean(file),
+          "info",
+        );
+      } catch (e) {
+        ctx.ui.notify(explain(e), "warning");
+      }
     },
   });
   pi.registerCommand("gpu-diff", {

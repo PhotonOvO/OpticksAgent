@@ -170,8 +170,8 @@ assert.throws(()=>format('2x'))
     future: ["Allow more field names"],
     limits: { calls: 24, seconds: 900, attempts: 2 },
     models: {
-      routine: "deepseek/deepseek-flash",
-      engineering: "google/gemini-4-neon",
+      routine: "deepseek/deepseek-v4-flash",
+      engineering: "gemini/gemini-4-neon",
       strategic: "gpt-6.3-astra",
     },
     phases: [

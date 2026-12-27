@@ -195,6 +195,13 @@ export class Journal {
   events() {
     return this.db.prepare("SELECT * FROM event ORDER BY seq").all();
   }
+  hasSimulatedReplies() {
+    return this.events().some(
+      (row) =>
+        row.kind === "REPLY" &&
+        this.read(String(row.object)).data.usage?.simulated === true,
+    );
+  }
   verify() {
     const events = this.events();
     ensure(events.length, "Empty evidence");

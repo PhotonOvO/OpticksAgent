@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { report, source } from "../graphics/index.mjs";
+import { diagnostic } from "../graphics/diagnostic.mjs";
 import { approvePreset, compare, grab } from "../graphics/capture.mjs";
 import { assess, guides } from "../graphics/context.mjs";
 import { replay as replayMetal } from "../graphics/metal.mjs";
@@ -281,6 +282,10 @@ test("metal.mjs walks static Metal rendering pipeline (passes, attachments, depe
   );
   assert.equal(detail.event.name, "[C] RT query: trace");
   assert.equal(detail.descriptors[0].resource, 12);
+  const exported = diagnostic({...detail, sha256: "a".repeat(64)}, "c".repeat(40));
+  assert.ok(exported.events.find(e => e.eid === 13).bindings.includes("_CameraOpaqueTexture"));
+  const pipeline = diagnostic({...frame, sha256: "a".repeat(64)}, "c".repeat(40));
+  assert.deepEqual(pipeline.dependencies, [{from: 0, to: 1, resources: [12]}]);
   assert.ok(detail.warnings.includes("TEXTURE_NOT_BOUND_AT_EVENT"));
 
   // Works even when profiler is unavailable (pure rendering-pipeline mode)

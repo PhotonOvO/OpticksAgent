@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
   existsSync,
   readFileSync,
@@ -306,6 +307,12 @@ export type Check = {
   code: number | null;
   timedOut: boolean;
 };
+// Scope synchronous exit cleanup to supervised work. The checks are detached
+// process groups on POSIX, so stopping the worker's group alone misses them.
+const supervisedChecks = new AsyncLocalStorage<boolean>();
+export function withCheckCleanup<T>(fn: () => Promise<T>): Promise<T> {
+  return supervisedChecks.run(true, fn);
+}
 export function check(
   root: string,
   cmd: string[],
@@ -327,8 +334,7 @@ export function check(
     };
     p.stdout.on("data", append);
     p.stderr.on("data", append);
-    const timer = setTimeout(() => {
-      timedOut = true;
+    const terminate = () => {
       if (p.pid)
         try {
           if (process.platform === "win32")
@@ -339,12 +345,19 @@ export function check(
         } catch {
           p.kill("SIGKILL");
         }
+    };
+    if (supervisedChecks.getStore()) process.once("exit", terminate);
+    const timer = setTimeout(() => {
+      timedOut = true;
+      terminate();
     }, timeout);
     p.on("error", (e) => {
+      process.off("exit", terminate);
       clearTimeout(timer);
       reject(e);
     });
     p.on("close", (code) => {
+      process.off("exit", terminate);
       clearTimeout(timer);
       resolve({ cmd, ok: code === 0 && !timedOut, output, code, timedOut });
     });

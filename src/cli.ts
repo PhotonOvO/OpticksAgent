@@ -2,7 +2,12 @@
 import { parseArgs } from "node:util";
 import { execFileSync, spawnSync } from "node:child_process";
 import { resolve, join } from "node:path";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
+import { pinBenchmark, validateBenchmark } from "./benchmark.js";
+import { compareFiles } from "./verification/metrics.js";
+import { rankCandidates } from "./verification/experiments.js";
+import { attachQA, proposeQA, qaRequest, validateQA } from "./qa.js";
+import { digest } from "./domain.js";
 import { z } from "zod";
 import { PlanSchema, parsePlan, ensure, message, type Plan } from "./domain.js";
 import { create, run, verify } from "./controller.js";
@@ -36,7 +41,10 @@ const summary = (s: State) => ({
 function lintChecks(
   plan: Plan,
   repo: string,
-): { checked: number; issues: { task: string; cmd: string[]; reason: string }[] } {
+): {
+  checked: number;
+  issues: { task: string; cmd: string[]; reason: string }[];
+} {
   const issues: { task: string; cmd: string[]; reason: string }[] = [];
   const seen = new Set<string>();
   for (const p of plan.phases)
@@ -91,6 +99,12 @@ async function main() {
       id: str,
       reason: str,
       input: str,
+      baseline: str,
+      candidate: { ...str, multiple: true },
+      policy: str,
+      runner: str,
+      "device-lock-dir": str,
+      output: str,
       model: str,
       live: { type: "boolean" },
       watch: { type: "boolean" },
@@ -103,8 +117,75 @@ async function main() {
   });
   if (!cmd || cmd === "help")
     return console.log(
-      "opticks-agent research --live --input brief.md --model provider/model\nplan | doctor --repo DIR --plan plan.json\nrun --repo DIR --plan plan.json --state DIR --approve HASH [--watch]\nstatus | verify | events | decisions | lessons | pause | resume | export --state DIR\nextend --state DIR --plan updated.json --approve HASH\nimpact | revoke | retry --state DIR --id ID [--reason TEXT]\ndashboard --state DIR [--port 8768] [--host 0.0.0.0] [--interval 2] [--token T] [--once OUT.html]",
+      "opticks-agent research --live --input brief.md --model provider/model\nplan | doctor --repo DIR --plan plan.json\nrun --repo DIR --plan plan.json --state DIR --approve HASH [--watch]\nstatus | verify | events | benchmarks | decisions | lessons | pause | resume | export --state DIR\nextend --state DIR --plan updated.json --approve HASH\nimpact | revoke | retry --state DIR --id ID [--reason TEXT]\ndashboard --state DIR [--port 8768] [--host 0.0.0.0] [--interval 2] [--token T] [--once OUT.html]\nqa --plan FILE --id PHASE --input brief.txt [--live --approve HASH --output proposal.json]\nqa-attach --plan FILE --id PHASE --input proposal.json --runner driver.mjs --output draft.json\nattach --plan plan.json --id PHASE --input diagnostic.json --output draft.json\ncompare --baseline FILE --candidate FILE --policy FILE\nrank --baseline FILE --candidate FILE [--candidate FILE ...] --policy FILE\nbenchmark-lock --baseline FILE --policy FILE --runner FILE.mjs [--device-lock-dir DIR]",
     );
+  if (cmd === "qa" || cmd === "qa-attach") {
+    ensure(a.plan && a.id && a.input, "Use --plan, --id and --input");
+    const plan = parsePlan(JSON.parse(read(a.plan)));
+    const file = lstatSync(a.input);
+    ensure(file.isFile() && file.size <= 600000, "Invalid QA input");
+    const input = read(a.input);
+    const save = (value: unknown) => {
+      ensure(a.output, "Missing --output");
+      writeFileSync(a.output, JSON.stringify(value,null,2) + "\n", {flag:"wx",mode:0o600});
+    };
+    if (cmd === "qa-attach") {
+      ensure(a.runner, "Use --runner external.mjs");
+      save(attachQA(plan, a.id, a.runner, JSON.parse(input).vectors));
+      return print({draft:a.output, requiresApproval:true});
+    }
+    const request = qaRequest(plan, a.id, input);
+    if (!a.live) return print({request,approval:digest(request)});
+    ensure(a.approve && a.output && !existsSync(a.output),"Use --approve HASH and a new --output");
+    const { LiveRuntime } = await import("./runtime/live.js");
+    save(await proposeQA(plan,a.id,input,new LiveRuntime(),a.approve));
+    return print({proposal:a.output,requiresApproval:true});
+  }
+  if (cmd === "attach") {
+    ensure(
+      a.plan && a.id && a.input && a.output,
+      "Missing plan, phase ID, input or output",
+    );
+    const plan = parsePlan(JSON.parse(read(a.plan)));
+    const phase = plan.phases.find((p) => p.id === a.id);
+    ensure(
+      phase && !phase.diagnostic,
+      "Missing phase or diagnostic already attached",
+    );
+    const info = lstatSync(a.input);
+    ensure(info.isFile() && info.size <= 32 * 1024, "Invalid diagnostic file");
+    phase.diagnostic = JSON.parse(read(a.input));
+    writeFileSync(a.output, JSON.stringify(parsePlan(plan), null, 2) + "\n", {
+      flag: "wx",
+      mode: 0o600,
+    });
+    return print({ draft: a.output, phase: phase.id, requiresApproval: true });
+  }
+  if (cmd === "compare" || cmd === "rank" || cmd === "benchmark-lock") {
+    const { baseline, policy, runner, candidate } = a;
+    ensure(baseline && policy, "Use --baseline and --policy");
+    if (cmd === "benchmark-lock") {
+      ensure(runner, "Missing --runner");
+      return print(
+        pinBenchmark({
+          baseline,
+          policy,
+          runner,
+          deviceLockDir: a["device-lock-dir"],
+        }),
+      );
+    }
+    ensure(candidate?.length, "Missing --candidate");
+    if (cmd === "rank") {
+      const ranking = rankCandidates(baseline, candidate, policy);
+      if (!ranking.winner) process.exitCode = 2;
+      return print(ranking);
+    }
+    ensure(candidate.length === 1, "Use rank for multiple candidates");
+    const report = compareFiles(baseline, candidate[0]!, policy);
+    if (!report.pass) process.exitCode = 2;
+    return print(report);
+  }
   if (cmd === "research") {
     ensure(
       a.live && a.input && a.model,
@@ -134,6 +215,10 @@ async function main() {
       );
     const preview = initial(plan, repo, "live");
     if (cmd === "plan") {
+      for (const p of plan.phases) {
+        if (p.benchmark) validateBenchmark(p.benchmark, repo, plan.base);
+        if (p.qa) validateQA(p.qa, repo);
+      }
       const lint = lintChecks(plan, repo);
       const suggested = suggestCalls(plan);
       print({
@@ -230,6 +315,18 @@ async function main() {
         return print(j.events());
       case "verify":
         return print(verify(j));
+      case "benchmarks": {
+        const state = verify(j);
+        const attempts = j
+          .events()
+          .filter((row) => String(row.kind).startsWith("BENCHMARK"))
+          .map((row) => ({
+            kind: row.kind,
+            at: row.at,
+            ...j.read(String(row.object)).data,
+          }));
+        return print({ state, attempts });
+      }
       case "decisions":
         return print(s.decisions);
       case "lessons":

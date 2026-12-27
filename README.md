@@ -27,12 +27,21 @@ pi
 
 控制器版本为 **3.0.0-alpha.2**，使用独立的 npm 依赖和运行目录。Pi SDK 与可选 Codex CLI 执行已批准的计划。工程源目录只读，候选保留在隔离的 Git 仓库中。TUI 的任务库和控制器的 Journal 各自独立。
 
-本版 V3 升级包含：
+从 [GPU 诊断到工程验收](docs/GraphicsWorkflow.md) 介绍了如何用 `/gpu-export` 和 `attach` 将帧线索交给已授权的工程任务，如何用独立采集器和锁定的[帧耗时与画质策略](docs/VisualMetrics.md)验收，并[比较多个候选](docs/Experiments.md)。长期运行可选用[进程守护](docs/Supervisor.md)和[保守费用路由](docs/StrictRouting.md)。这些功能均需显式启用。
+
+| 任务 | 操作指南 |
+| --- | --- |
+| 找到异常帧和像素，检查资源绑定和指令来源 | [多帧、HDR 与视觉复核](docs/Vision.md) · [SPIR-V 离线诊断](docs/Shader.md) |
+| 在独立工程验证修改，比较不同实现 | [设备调度与 Opticks 示例](docs/Devices.md) · [独立 QA 和并行候选](docs/QAAndTrials.md) |
+| 使用已复验的历史结果，从论文摘录提出可测试的原型 | [研究与经验库](docs/Research.md) |
+| 复查哪些用例跑过、哪些仍需真机 | [验收记录](docs/Acceptance.md) |
+
+### 工程执行能力
 
 - **原生 Coding Agent 会话**：Engineer 在隔离 Worktree 内使用 `read` / `edit` / `write` / `grep` / `run_check` + `request_decision` 多轮探索、局部编辑并自主跑验收检查自修，直到通过或主动举手。
 - **双重写权限护栏**：Phase 级 `scope` 模块目录允许业务代码重构与新建文件；验收测试、构建/策略配置等保护区由 Pi Extension 实时拦截，宿主 `git diff` 终审再次校验每个变更路径。
-- **按预算降级的模型路由**：战略通道按 Codex（ChatGPT 配额内不计费）→ Pi 计量模型 → Pi 免费模型 的顺序尝试；Codex 返回配额/限流错误时进入冷却并自动降级。计量模型的当日网关花费（LiteLLM `/spend/logs`，按模型名匹配）超过 `OPTICKS_PAID_BUDGET_USD`（默认 30）后，自动改用 `OPTICKS_FREE_MODEL`（默认 `deepseek/deepseek-v4-flash`）。降级结果记录在 REPLY 的 `usage.servedModel / requestedModel / routing`，网关不可达时保持计量模型可用。
-- **Codex 只读全仓探索（可选战略通道）**：计划写 `gpt-6.3-astra` 时，Judge 与 Phase 审查仍以 Codex CLI `--sandbox read-only` 在隔离 Worktree 内运行并输出结构化结果；写 `gemini/gemini-*` 时同一角色改由 Pi 单轮会话承担，不下发工具。
+- **按预算降级的模型路由**。战略通道依次尝试 Codex、Gemini Neon 和 DeepSeek Flash。Codex 限流后进入冷却。计量模型的当日网关花费达到 `OPTICKS_PAID_BUDGET_USD`（默认 30）时改用 `deepseek/deepseek-v4-flash`。降级结果记录在 REPLY 的 `usage.servedModel / requestedModel / routing`。网关不可达时默认保持计量模型可用，保守模式跳过计量模型。
+- **只读审查**。计划写 `gpt-6.3-astra` 时，Judge 与 Phase 审查以 Codex CLI `--sandbox read-only` 在隔离 Worktree 内运行并输出结构化结果。写 `gemini/gemini-4-neon` 时同一角色由 Pi 单轮会话承担，不下发工具。
 - **目标冻结、计划可演进**：Phase 目标与验收命令冻结；受阻时可通过受控 `replan` 插入前置子任务，控制器校验无环、不删验收、不越模块边界。
 - **结构化经验**：区分运行故障（网络/格式/超时独立重试，不污染经验库）与工程教训；决策与失败沉淀为带适用条件的 Markdown（`knowledge/decisions`、`knowledge/lessons`）；撤销后下游仅重验通过即可恢复 `DONE`。
 - **本地大仓与环境**：`repository: "shared"` 复用源仓库共享对象库，临时 Worktree 槽位复用；`environment` 显式声明环境变量组与白名单，不再硬编码固定列表。
@@ -82,7 +91,7 @@ node dist/cli.js dashboard --state "$RUN" --once panel.html
 **先评估执行权限。** Git 副本保护原工作树，无法隔离宿主系统。验收命令和测试加载的候选代码具有宿主用户的权限。请在低权限、无敏感凭据的隔离环境运行受信任的项目和检查。只向模型开放允许外发的代码。状态目录含明文源码、模型输入输出、测试日志和仓库副本，避免同步到公共空间。
 
 1. 运行 `node examples/demo.mjs --prepare` 可生成一份带真实基线提交的示例清单，且不会调用模型。自己的项目请将 `base` 设为已提交的完整 Git SHA-1，配置项目实际文件和验收命令。未提交的改动不会进入运行。
-2. 在 Pi 本地配置有权限使用的 DeepSeek Flash 和 Gemini 模型。通过已登录的 Codex CLI 访问 GPT。示例的 `google/gemini-4-neon` 是候选配置，交付环境的内置目录未注册它。应先配置准确的 provider/id，或在确认清单前明确选择自己可用的 Gemini 型号。程序不会自动换模型。
+2. 在 Pi 本地配置 `deepseek/deepseek-v4-flash` 和经批准的 `gemini/gemini-4-neon`。通过已登录的 Codex CLI 访问 GPT。V3 计划只接受这两个 Pi 标识。旧计划如使用了其他名称，请保留原运行目录，在新计划中修正并重新审批。
 3. 阅读规范化后的清单和所有命令，核对只读上下文、写入范围、阶段授权、预算和仓库路径，再使用其 approval。哈希确认绑定清单和仓库路径，不提供身份签名。
 
 ```bash
@@ -97,7 +106,7 @@ node dist/cli.js run --repo "$REPO" --plan "$PLAN" --state "$RUN" --approve <HAS
 把 `<HASH>` 整体替换为上一步的 approval。`doctor` 只检查本地 Pi 目录和 CLI 版本，不验证账号权益。清单的 `phases[].scope` 声明该阶段可自由重构/新建文件的模块目录，`protected` 追加保护区模式，`environment` 声明校验命令可继承的环境变量组（`base`/`path`/`locale`/`temp`）与显式白名单 `allow`，`repository: "shared"` 可让隔离仓库共享源仓库对象库以适配本地大仓。`run` 和 `resume` 会产生真实调用。建议先用小工程验证路由、调用费用和权限。若只准备了初步想法，可先用以下独立命令生成问题和草案，多轮时把上次结果与自己的补充写入 brief。该命令会调用一次 Pi 会话，不修改工程，也不启动执行。草案需人工整理为有效清单并确认。
 
 ```bash
-node dist/cli.js research --live --input brief.md --model deepseek/deepseek-flash > draft.json
+node dist/cli.js research --live --input brief.md --model deepseek/deepseek-v4-flash > draft.json
 ```
 
 ## 复查、推翻和续跑

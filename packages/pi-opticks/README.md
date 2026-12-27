@@ -23,6 +23,7 @@ pi
 | /gpu-grab 预设名 | 启动预设应用并抓帧 |
 | /gpu-event 编号 EID | 详查指定事件 |
 | /gpu-diff 编号A 编号B | 对比两份回放摘要 |
+| /gpu-export 编号 --source 仓库根 --revision 提交前缀 | 把已完成的快照导出为本地 V3 诊断 JSON |
 | /bg --capture 编号\|文件.(rdc\|gputrace\|trace\|atrc) 问题 | 授权后台 `graphics` Agent 读取指定回放编号，或直接传入本地 Capture 文件自动分析 |
 | /tasks | 查看最近 25 个任务以及较早的活动任务 |
 | /report | 查看最新任务 |
@@ -108,6 +109,22 @@ Host 先回放并尝试采集三次 GPU Duration，按三次均有效的事件�
 | capture_bindings | 指定事件最多 128 条阶段、集合、槽位和名称 |
 | capture_shader | 指定阶段的入口、Shader ID、输入、输出和常量缓冲反射 |
 | capture_invocations | 指定事件可用的绝对调用次数，最多 24 行 |
+
+### 向 V3 工程任务交付诊断
+
+在原工作树中用 /tasks 选取已完成的本地回放、事件详查或带问题的 /gpu 任务，指定与抓帧对应的源码仓库和 Git 提交。示例中的编号及版本需替换成自己的值。
+
+~~~text
+/gpu-export 1234abcd --source "../engine repo" --revision 92620ef
+~~~
+
+命令从 Durable 查询持久化快照，无需重新回放或调用模型。只有仓库 HEAD 与声明的 7 至 40 位提交前缀一致且与原任务源码记录无冲突时，才会在项目状态目录创建新的 JSON 并显示路径。符号检索只读取指定提交。声明版本相符不证明该帧由该提交构建。
+
+文件格式为 opticks.gpu-diagnostic.v1，保留帧 SHA-256、完整提交号、适配器、API、最多 32 个 Pass、16 个 EID、每事件最多 8 个绑定名和 12 条同名符号的相对源码路径及行号，总计不超过 24 KiB。事件优先采用探针和着色器样本，普通本地回放可能只有 EID。Instruments 和 MetalPerfTrace 的编号表示表或图层，不能当作着色器绑定。没有可用的 Pass 或事件时拒绝导出。
+
+原始采集、源码内容、绝对路径、模型回答和验证结论均不进入文件。导出只提供诊断线索，不扩大 V3 写权限，不能用于画质或性能验收。相对路径、符号及事件名称仍可能包含项目敏感信息，交付前请检查内容和授权范围。
+
+若快照有依赖图，`dependencies` 最多保留 12 条候选关系。`from` 和 `to` 为导出 Pass 数组的零起始下标，`resources` 最多列出 8 个资源 ID。同名 Pass、倒序关系和范围之外的目标不会建立连接。关系不完整时不能仅据此断定资源来源。下一步见[绑定到工程计划与独立验收](../../docs/GraphicsWorkflow.md)。
 
 ### 查看具体事件
 

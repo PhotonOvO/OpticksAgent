@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { createHash } from "node:crypto";
 
+export const PI_FREE = "deepseek/deepseek-v4-flash";
+export const PI_PAID = "gemini/gemini-4-neon";
+const executionModel = z.enum([PI_FREE, PI_PAID, "gpt-6.3-astra"]);
+
 export const hash = (v: string | Buffer) =>
   createHash("sha256").update(v).digest("hex");
 export const digest = (v: unknown) => hash(JSON.stringify(v));
@@ -75,10 +79,75 @@ const task = z.strictObject({
   commit: text.optional(),
 });
 export const taskSchema = task;
+// A capture is untrusted context for an approved phase. It cannot introduce
+// tools, checks, file grants, or a verdict. Keep in sync with Pi diagnostic.mjs.
+const gpuLabel = z.string().regex(/^[A-Za-z0-9_. -]{0,80}$/);
+const index = z.int().nonnegative();
+const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
+export const diagnosticSchema = z.strictObject({
+  kind: z.literal("opticks.gpu-diagnostic.v1"),
+  revision: sha,
+  match: z.literal("declared-match"),
+  sha256,
+  adapter: z.enum(["renderdoc", "gpudebug", "xctrace", "metalperftrace"]),
+  api: gpuLabel.min(1).refine((s) => s.trim().length > 0),
+  passes: z.array(z.strictObject({
+    name: gpuLabel, begin: index, end: index,
+  }).refine((p) => p.end >= p.begin)).max(32),
+  dependencies: z.array(z.strictObject({
+    from: index, to: index, resources: z.array(z.int().positive()).min(1).max(8),
+  })).max(12).optional(),
+  events: z.array(z.strictObject({
+    eid: index, entry: gpuLabel, bindings: z.array(gpuLabel).max(8),
+  })).max(16),
+  locations: z.array(z.strictObject({
+    symbol: z.string().regex(/^[A-Za-z_]\w{5,79}$/),
+    path: path.refine((s) => /^[A-Za-z0-9_./-]{1,200}$/.test(s)),
+    line: z.int().positive(),
+  })).max(12),
+}).refine((value) => {
+  const symbols = new Set([
+    ...value.passes.map((p) => p.name),
+    ...value.events.flatMap((e) => [e.entry, ...e.bindings]),
+  ]);
+  return value.passes.length + value.events.length > 0 &&
+    (value.dependencies ?? []).every((e) => e.from < e.to && e.to < value.passes.length) &&
+    value.locations.every((l) => symbols.has(l.symbol)) &&
+    Buffer.byteLength(JSON.stringify(value)) <= 24 * 1024;
+});
+export const benchmarkSchema = z.strictObject({
+  runner: text,
+  baseline: text,
+  policy: text,
+  lock: sha256,
+  deviceLockDir: text.optional(),
+});
+export type Benchmark = z.infer<typeof benchmarkSchema>;
+// A QA model may propose test vectors. Only an owner can choose the
+// executable, change the phase, or authorize a new plan.
+export const qaVectors = z.strictObject({
+  cases: z.array(z.strictObject({
+    id,
+    purpose: z.string().trim().min(1).max(320),
+    input: z.string().max(2048),
+    expected: z.string().max(2048),
+  })).min(1).max(32),
+}).refine(({cases}) => new Set(cases.map(c => c.id)).size === cases.length &&
+  new Set(cases.map(c => c.input)).size === cases.length &&
+  cases.every(c => Buffer.byteLength(JSON.stringify(c)) <= 8192),
+  "QA vectors must be distinct and bounded");
+export const qaSchema = z.strictObject({
+  driver: text,
+  sha256,
+  vectors: qaVectors,
+});
 const phase = z.strictObject({
   id,
   goal: text,
   authorized: z.boolean(),
+  diagnostic: diagnosticSchema.optional(),
+  benchmark: benchmarkSchema.optional(),
+  qa: qaSchema.optional(),
   // Module directories authorized for business refactoring and new files.
   scope: z.array(path).default([]),
   tasks: z.array(task).min(1),
@@ -120,23 +189,9 @@ export const PlanSchema = z.strictObject({
     maxContextBytes: z.int().min(2048).max(600000).default(96000),
   }),
   models: z.strictObject({
-    // Routine work is the free DeepSeek flash by default; the owner may route
-    // it to a Gemini model for a run (e.g. a task that needs a stronger model).
-    routine: z
-      .string()
-      .regex(
-        /^(deepseek\/[a-z0-9._-]*flash[a-z0-9._-]*|(google|gemini)\/gemini-[a-z0-9._-]+|gpt-6\.3-astra)$/i,
-      ),
-    // Engineering work runs on a Gemini model or on the free DeepSeek flash.
-    engineering: z
-      .string()
-      .regex(
-        /^(deepseek\/[a-z0-9._-]*flash[a-z0-9._-]*|(google|gemini)\/gemini-[a-z0-9._-]+|gpt-6\.3-astra)$/i,
-      ),
-    // Strategic decisions run on Pi unless the legacy Codex model is named.
-    strategic: z
-      .string()
-      .regex(/^(gpt-6\.3-astra|(google|gemini)\/gemini-[a-z0-9._-]+)$/i),
+    routine: executionModel,
+    engineering: executionModel,
+    strategic: z.enum(["gpt-6.3-astra", PI_PAID]),
   }),
 });
 export type Plan = z.infer<typeof PlanSchema>;
@@ -245,6 +300,10 @@ export function parsePlan(data: unknown) {
   const seen = new Set<string>(),
     phases = new Set<string>();
   for (const phase of p.phases) {
+    ensure(
+      !phase.diagnostic || phase.diagnostic.revision === p.base,
+      "Capture revision must match the approved base",
+    );
     ensure(!phases.has(phase.id), "Duplicate phase " + phase.id);
     phases.add(phase.id);
     ensure(
@@ -442,7 +501,7 @@ export type Fork = z.infer<typeof forkSchema>;
 export type Advice = z.infer<typeof adviceSchema>;
 export type Edit = z.infer<typeof editSchema>;
 export type Done = z.infer<typeof doneSchema>;
-export type Role = "engineer" | "review" | "judge" | "phase" | "research";
+export type Role = "engineer" | "review" | "judge" | "phase" | "research" | "qa";
 export interface Request {
   role: Role;
   model: string;

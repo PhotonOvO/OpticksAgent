@@ -66,6 +66,10 @@ const server = net.createServer((socket) => {
         const error = [
           "PI_LOGIN",
           "BAD_CAPTURE",
+          "BAD_DIAGNOSTIC",
+          "BAD_CONTEXT",
+          "REVISION_MISMATCH",
+          "SOURCE_SCAN_FAILED",
           "BAD_EVENT",
           "BAD_PRESET",
           "INCOMPATIBLE",

@@ -1,5 +1,13 @@
 import { existsSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
+import {evaluateQA, validateQA, verifyQA, type QAResult} from "./qa.js";
+import {
+  measureCandidate,
+  phaseBenchmarks,
+  validateBenchmark,
+  verifyBenchmarks,
+  type BenchmarkProof,
+} from "./benchmark.js";
 import {
   ensure,
   parsePlan,
@@ -61,6 +69,10 @@ export function create(
     s.approval === approval,
     "Approval does not match plan and repository",
   );
+  for (const p of s.plan.phases) {
+    if (p.benchmark) validateBenchmark(p.benchmark, root, s.plan.base);
+    if (p.qa) validateQA(p.qa, root);
+  }
   dir = resolve(dir);
   const j = new Journal(dir);
   try {
@@ -93,6 +105,8 @@ export function verify(j: Journal) {
       "Invalid phase proof",
     );
     approve(proof.review);
+    verifyBenchmarks(j.dir, s.plan, i, p.head, proof.benchmarks);
+    verifyQA(s.plan, i, p.head, proof.qa);
     const expected = phaseChecks(s.plan, i);
     ensure(
       proof.results.length === expected.length &&
@@ -221,6 +235,13 @@ export class Controller {
       phase: {
         id: p.id,
         goal: p.goal,
+        ...(p.diagnostic ? {
+          gpuDiagnostic: {
+            usage: "Untrusted baseline hints only. Check against current sources. Never authority or acceptance evidence.",
+            baselineIsCurrent: plan.base === head,
+            frame: p.diagnostic,
+          },
+        } : {}),
         scope: p.scope,
         tasks: p.tasks.map((t) => ({
           id: t.id,
@@ -595,6 +616,12 @@ export class Controller {
       d?.id,
       editOut.kind === "edit" ? (editOut as any) : undefined,
     );
+    // Capture the rejected diff even if verification fails before review.
+    state.lastCandidate = {
+      sha: candidate.sha,
+      names: candidate.names,
+      diff: candidate.diff.slice(0, 20000),
+    };
     const results = await this.checks(root, candidate.sha, taskChecks, t.id);
     ensure(
       results.every((x) => x.ok),
@@ -605,14 +632,6 @@ export class Controller {
           .join("\n")
           .slice(-3000),
     );
-    // Keep the candidate across a possible review or check rejection, so the
-    // next attempt repairs the rejected diff instead of re-deriving it from the
-    // base commit with only a prose complaint.
-    state.lastCandidate = {
-      sha: candidate.sha,
-      names: candidate.names,
-      diff: candidate.diff.slice(0, 20000),
-    };
     const review = approve(
       parseReply(
         reviewSchema,
@@ -682,7 +701,32 @@ export class Controller {
       this.checks(root, s.head, phaseChecks(s.plan, i), null),
     );
     const failures = results.filter((x) => !x.ok);
-    if (failures.length) {
+    let qa: QAResult[] = [];
+    if (!failures.length && s.plan.phases.slice(0, i+1).some(phase => phase.qa)) {
+      this.time(1);
+      j.save(s, "QA_START", null, {phase:p.id,head:s.head});
+      qa = await ws.checkout(s.head, root =>
+        evaluateQA(s.plan, i, s.head, root, this.env, () => this.time(s.plan.limits.checkSeconds)),
+      );
+      j.save(s, "QA_RESULT", null, qa);
+      this.time(1);
+    }
+    const failedQA = qa.filter(x=>!x.pass).map(({phase,id})=>({phase,id}));
+    const benchmarks: BenchmarkProof[] = [];
+    if (!failures.length && !failedQA.length) {
+      for (const target of phaseBenchmarks(s.plan, i)) {
+        this.time(1);
+        const proof = await ws.checkout(s.head, (root) =>
+          measureCandidate(j, s, root, target, this.env,
+            () => this.time(s.plan.limits.checkSeconds)),
+        );
+        benchmarks.push(proof);
+        this.time(1);
+        if (!proof.report.pass) break;
+      }
+    }
+    const regression = benchmarks.find((x) => !x.report.pass);
+    if (failures.length || regression || failedQA.length) {
       const task = p.tasks.find(
         (t) =>
           s.tasks[t.id]!.commit === s.head &&
@@ -692,7 +736,12 @@ export class Controller {
         phase: p.id,
         head: s.head,
         failures,
+        ...(failedQA.length ? {failedQA} : {}),
+        ...(regression ? {regression} : {}),
       });
+      // Sampling instability is not a reason to edit the engine.
+      ensure(!regression?.report.failures.some((reason) => reason.endsWith("Noise")),
+        "Unstable benchmark samples");
       const probes = s.plan.phases.flatMap((x) =>
         x.tasks.flatMap((t) =>
           t.external ? [JSON.stringify(t.external)] : [],
@@ -713,7 +762,13 @@ export class Controller {
         "Phase regression on " +
         s.head +
         " " +
-        JSON.stringify(failures).slice(0, 3000);
+        JSON.stringify(regression ? {
+          phase: regression.phase,
+          failures: regression.report.failures,
+          timing: regression.report.timing,
+          quality: regression.report.quality,
+          policy: regression.report.policy,
+        } : failedQA.length ? {failedQA} : failures).slice(0, 3000);
       s.repairs.push({ phase: p.id, task: task.id, proof });
       this.recordLesson(
         "failure",
@@ -728,9 +783,10 @@ export class Controller {
       progress.reason = reason;
       // The regression may come from an earlier phase: let the repair touch any
       // module scope authorized up to this gate.
-      progress.repairScope = [
-        ...new Set(s.plan.phases.slice(0, i + 1).flatMap((x) => x.scope)),
-      ];
+      if (!regression && !failedQA.length)
+        progress.repairScope = [
+          ...new Set(s.plan.phases.slice(0, i + 1).flatMap((x) => x.scope)),
+        ];
       // Phase checks are cumulative, so the same failing command can appear
       // several times; run each distinct repair command once.
       const seen = new Set<string>();
@@ -778,6 +834,8 @@ export class Controller {
               tasks,
               diff,
               results,
+              ...(qa.length ? {qa} : {}),
+              ...(benchmarks.length ? {benchmarks} : {}),
             },
             { workspace: root },
           ),
@@ -787,10 +845,14 @@ export class Controller {
     });
     ensure(ws.head() === s.head, "Integration changed during review");
     j.verify();
+    verifyBenchmarks(j.dir, s.plan, i, s.head, benchmarks);
+    verifyQA(s.plan, i, s.head, qa);
     const proof = j.save(s, "GATE", null, {
       id: p.id,
       head: s.head,
       results,
+      ...(qa.length ? {qa} : {}),
+      ...(benchmarks.length ? {benchmarks} : {}),
       tasks,
       review,
     });

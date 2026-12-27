@@ -54,7 +54,7 @@ export async function pin(source, revision) {
     return { ...ref, status: "unavailable" };
   }
 }
-export async function correlate(ref, frame) {
+export async function correlate(ref, frame, locations = []) {
   const local = [],
     summary = { status: ref.status, matches: [] };
   if (!ref.head || ref.status === "revision-mismatch")
@@ -110,7 +110,10 @@ export async function correlate(ref, frame) {
       const n = m[3],
         count = (counts.get(n) ?? 0) + 1;
       counts.set(n, count);
-      if (count <= 3) local.push(n + " → " + m[1] + ":" + m[2]);
+      if (count <= 3) {
+        local.push(n + " → " + m[1] + ":" + m[2]);
+        locations.push({ symbol: n, path: m[1], line: Number(m[2]) });
+      }
     }
     summary.matches = Array.from(counts, ([symbol, count]) => ({
       symbol,

@@ -14,7 +14,11 @@ import { join } from "node:path";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { PiRuntime } from "../dist/runtime/pi.js";
 import { CodexRuntime, parseStream } from "../dist/runtime/codex.js";
-import { BudgetedRuntime, budgetSettings, quotaResetAt } from "../dist/routing.js";
+import {
+  BudgetedRuntime,
+  budgetSettings,
+  quotaResetAt,
+} from "../dist/routing.js";
 import { OperationalError } from "../dist/domain.js";
 import { approved, fork } from "../examples/fixture.mjs";
 
@@ -61,9 +65,16 @@ test("Codex commentary messages stay out of the result and stream defects are op
     stream[1],
     {
       type: "item.completed",
-      item: { type: "agent_message", phase: "commentary", text: "Opening the file" },
+      item: {
+        type: "agent_message",
+        phase: "commentary",
+        text: "Opening the file",
+      },
     },
-    { type: "item.completed", item: { type: "command_execution", command: "cat a" } },
+    {
+      type: "item.completed",
+      item: { type: "command_execution", command: "cat a" },
+    },
     { ...stream[2], item: { ...stream[2].item, phase: "final_answer" } },
     stream[3],
   ];
@@ -77,7 +88,10 @@ test("Codex commentary messages stay out of the result and stream defects are op
     { ...stream[2], item: { ...stream[2].item, phase: "final_answer" } },
     stream[3],
   ];
-  assert.deepEqual(parseStream(encode(edited), { allowEdits: true }).data, approved);
+  assert.deepEqual(
+    parseStream(encode(edited), { allowEdits: true }).data,
+    approved,
+  );
   assert.throws(() => parseStream(encode(edited)));
   // Two final answers are still ambiguous.
   const twoFinal = [
@@ -87,7 +101,11 @@ test("Codex commentary messages stay out of the result and stream defects are op
     { ...stream[2], item: { ...stream[2].item, phase: "final_answer" } },
     stream[3],
   ];
-  for (const events of [twoFinal, stream.slice(0, -1), [...stream, stream[2]]]) {
+  for (const events of [
+    twoFinal,
+    stream.slice(0, -1),
+    [...stream, stream[2]],
+  ]) {
     assert.throws(
       () => parseStream(encode(events)),
       (e) => e instanceof OperationalError && e.fault === "format",
@@ -148,7 +166,10 @@ console.log(` +
 );
 test("quota reset time is parsed and clamped to the future", () => {
   const now = new Date(2026, 11, 17, 12, 0, 0).getTime();
-  const at = quotaResetAt("You've hit your usage limit. try again at 9:37 PM.", now);
+  const at = quotaResetAt(
+    "You've hit your usage limit. try again at 9:37 PM.",
+    now,
+  );
   assert.ok(at && at > now);
   assert.equal(new Date(at).getHours(), 21);
   // A time already past today rolls over to tomorrow.
@@ -171,14 +192,19 @@ test("strategic channel prefers Codex, then metered Pi, then free Pi under a spe
     calls: [],
     async ask(r) {
       this.calls.push(r.model);
-      if (fail) throw new OperationalError("transport", "You've hit your usage limit. try again at 2:30 PM.");
+      if (fail)
+        throw new OperationalError(
+          "transport",
+          "You've hit your usage limit. try again at 2:30 PM.",
+        );
       return { data: { ok: true }, usage: { tokens: 1 } };
     },
   });
   const req = (model) => ({ role: "judge", model, input: {}, timeoutMs: 1000 });
 
   // Under the cap with a healthy Codex: Codex serves, Pi is untouched.
-  const pi = stub(), codex = stub();
+  const pi = stub(),
+    codex = stub();
   const rt = new BudgetedRuntime(pi, codex, settings, async () => 12.5);
   let reply = await rt.ask(req("gpt-6.3-astra"));
   assert.deepEqual(codex.calls, ["gpt-6.3-astra"]);
@@ -186,16 +212,30 @@ test("strategic channel prefers Codex, then metered Pi, then free Pi under a spe
   assert.equal(reply.usage.servedModel, "gpt-6.3-astra");
 
   // Codex quota exhausted: fall back to the metered Pi model and remember it.
-  const pi2 = stub(), codex2 = stub(true);
-  const rt2 = new BudgetedRuntime(pi2, codex2, settings, async () => 12.5, () => 1000);
+  const pi2 = stub(),
+    codex2 = stub(true);
+  const rt2 = new BudgetedRuntime(
+    pi2,
+    codex2,
+    settings,
+    async () => 12.5,
+    () => 1000,
+  );
   reply = await rt2.ask(req("gpt-6.3-astra"));
   assert.equal(reply.usage.servedModel, "gemini/gemini-4-neon");
   await rt2.ask(req("gpt-6.3-astra"));
   assert.equal(codex2.calls.length, 1, "cooldown skips Codex on the next call");
 
   // Past the cap: the metered Pi model is skipped and the free model answers.
-  const pi3 = stub(), codex3 = stub(true);
-  const rt3 = new BudgetedRuntime(pi3, codex3, settings, async () => 31.2, () => 1000);
+  const pi3 = stub(),
+    codex3 = stub(true);
+  const rt3 = new BudgetedRuntime(
+    pi3,
+    codex3,
+    settings,
+    async () => 31.2,
+    () => 1000,
+  );
   reply = await rt3.ask(req("gemini/gemini-4-neon"));
   assert.deepEqual(pi3.calls, ["deepseek/deepseek-v4-flash"]);
   assert.equal(reply.usage.servedModel, "deepseek/deepseek-v4-flash");
@@ -210,7 +250,8 @@ test("strategic channel prefers Codex, then metered Pi, then free Pi under a spe
   assert.equal(reply.usage.servedModel, "gemini/gemini-4-neon");
 
   // The free routine model never degrades further.
-  const pi5 = stub(), codex5 = stub();
+  const pi5 = stub(),
+    codex5 = stub();
   const rt5 = new BudgetedRuntime(pi5, codex5, settings, async () => 99);
   reply = await rt5.ask(req("deepseek/deepseek-v4-flash"));
   assert.deepEqual(pi5.calls, ["deepseek/deepseek-v4-flash"]);
@@ -220,7 +261,10 @@ test("read tools may not escape the session workspace", async () => {
   const { guardToolCall } = await import("../dist/runtime/pi.js");
   const grant = { files: [], scope: ["render"], protected: [], locked: [] };
   const ws = "/tmp/opticks-ws/worktree";
-  assert.equal(guardToolCall(grant, ws, "grep", { pattern: "x", path: "." }), undefined);
+  assert.equal(
+    guardToolCall(grant, ws, "grep", { pattern: "x", path: "." }),
+    undefined,
+  );
   assert.equal(
     guardToolCall(grant, ws, "grep", { pattern: "x", path: "render/Pass.h" }),
     undefined,
@@ -287,7 +331,7 @@ test("Pi SDK uses real in-memory sessions with local SSE, exposes only request_d
     authPath: join(dir, "auth.json"),
     modelsPath: join(dir, "models.json"),
   });
-  const id = "local-flash";
+  const id = "deepseek-v4-flash";
   rt.registerProvider("deepseek", {
     baseUrl: "http://127.0.0.1:" + server.address().port + "/v1",
     api: "openai-completions",
@@ -312,6 +356,10 @@ test("Pi SDK uses real in-memory sessions with local SSE, exposes only request_d
       timeoutMs: 6000,
     };
   await assert.rejects(pi.ask({ ...req, model: "openai/gpt-6.3-astra" }));
+  await assert.rejects(
+    pi.ask({ ...req, model: "deepseek/local-flash" }),
+    /not permitted/,
+  );
   assert.deepEqual((await pi.ask(req)).data, approved);
   assert.equal(requests[0].tools?.length ?? 0, 0);
   assert.deepEqual((await pi.ask({ ...req, role: "engineer" })).data, fork);
@@ -319,6 +367,23 @@ test("Pi SDK uses real in-memory sessions with local SSE, exposes only request_d
     requests[1].tools.map((t) => t.function.name),
     ["request_decision"],
   );
+  const schema = { type: "object", required: ["claims"] };
+  await pi.ask({
+    ...req,
+    role: "research",
+    input: { stage: "extract", schema },
+  });
+  await pi.ask({ ...req, role: "qa", input: { brief: "test cases" } });
+  for (const r of requests.slice(-2)) assert.equal(r.tools?.length ?? 0, 0);
+  assert.match(
+    JSON.stringify(requests.at(-2).messages),
+    /only the named study stage/,
+  );
+  assert.doesNotMatch(
+    JSON.stringify(requests.at(-2).messages),
+    /draft object|proposed plan/,
+  );
+  assert.match(JSON.stringify(requests.at(-1).messages), /acceptance cases/);
 });
 
 test("Pi native engineer session exposes coding tools and blocks out-of-scope writes via extension", async (t) => {
@@ -398,7 +463,7 @@ test("Pi native engineer session exposes coding tools and blocks out-of-scope wr
     authPath: join(dir, "auth.json"),
     modelsPath: join(dir, "models.json"),
   });
-  const id = "local-flash";
+  const id = "deepseek-v4-flash";
   rt.registerProvider("deepseek", {
     baseUrl: "http://127.0.0.1:" + server.address().port + "/v1",
     api: "openai-completions",
